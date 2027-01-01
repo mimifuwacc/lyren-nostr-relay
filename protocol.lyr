@@ -28,16 +28,16 @@ let {pub} event := (
 )
 
 let {pub} checked_event :
-  string ->
+  str ->
     option event
       / alloc, async, process, diverge, fail oom, fail problem, fail zero_divisor :=
   | source -> (
-    let value := json.parse (string.view source);
+    let value := json.parse source;
     read_event value source
   )
 
 let read_event :
-  ref json -> string ->
+  ref json -> str ->
     option event / alloc, fail oom, async, process, diverge, fail zero_divisor :=
   | value source ->
     match (
@@ -87,7 +87,7 @@ let read_event :
                     tags       := tags_text,
                     content    := content,
                     sig        := signature,
-                    raw        := source,
+                    raw        := string.copy source,
                   )
                 )
               | false -> none
