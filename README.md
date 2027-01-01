@@ -39,12 +39,15 @@ being appended again. Rejected events with a readable event ID receive an
 
 `REQ` accepts one or more filter objects. It supports `ids`, `authors`,
 `kinds`, `since`, `until`, every single-letter tag filter (`#a` through `#z`
-and uppercase letters), and `limit`. `ids` and `authors` values may be
-prefixes. Fields within each filter use AND semantics, array values use OR
-semantics, and multiple filter objects use OR semantics. Results are ordered
-newest first, with event ID as the tie-breaker. Replaceable events are reduced
-to the latest event per replacement key, and ephemeral events are acknowledged
-without being persisted. Matching persisted events are sent before `EOSE`. A `REQ` with an empty filter list or a non-object filter is rejected with `CLOSED`.
+and uppercase letters), and `limit`. `ids`, `authors`, `#e`, and `#p` values
+must be exact 64-character lowercase hexadecimal strings. Fields within each
+filter use AND semantics, array values use OR semantics, and multiple filter
+objects use OR semantics. Each filter's `limit` is applied independently during
+the initial query. Results are ordered newest first, with event ID as the
+tie-breaker. Replaceable events are reduced to the latest event per replacement
+key, and ephemeral events are acknowledged without being persisted. Matching
+persisted events are sent before `EOSE`. A `REQ` with an empty filter list, a
+non-object filter, or invalid exact identifier filters is rejected with `CLOSED`.
 
 WebSocket Ping frames receive Pong replies, and Close frames are echoed before
 the connection ends. A subscription stays active after `EOSE`, accepts matching

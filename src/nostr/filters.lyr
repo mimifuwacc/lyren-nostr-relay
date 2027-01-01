@@ -18,8 +18,42 @@ let env.std.(
   vec,
 )
 
-let {pub} filter_limit : str -> u32 / alloc, fail oom, fail problem :=
-  | filters -> max_filter_limit filters 0 (str.len filters) 0
+let {pub} filter_state := (filter : string, remaining : u32)
+
+let {pub} initial_filter_states : str -> list filter_state / alloc, fail oom, fail problem :=
+  | filters -> match json.parse filters with
+    | json.items values -> make_filter_states values
+    | _ -> nil
+
+let make_filter_states : ref (list json) -> list filter_state / alloc, fail oom, fail problem :=
+  | nil -> nil
+  | cons (filter, later) -> cons (
+      filter_state (filter := json.encode filter, remaining := initial_filter_limit filter),
+      make_filter_states later
+    )
+
+let initial_filter_limit : ref json -> u32 / alloc, fail oom, fail problem :=
+  | filter -> match json.member "limit" filter with
+    | some (json.whole amount) when amount ≤ 0 -> 0
+    | some (json.whole amount) when 0 < amount ∧ amount < 4294967295 -> u32 amount
+    | _ -> 4294967295
+
+let {pub} select_event_for_initial : list filter_state -> str -> (list filter_state, bool) / alloc, fail oom, fail problem :=
+  | states raw -> select_filter_states states (json.parse raw)
+
+let select_filter_states : list filter_state -> ref json -> (list filter_state, bool) / alloc, fail oom, fail problem :=
+  | nil _ -> (nil, false)
+  | (cons (state, later)) event -> (
+    let (updated_later, later_selected) := select_filter_states later event;
+    match state.remaining with
+      | 0 -> (cons (state, updated_later), later_selected)
+      | _ -> match filters_match (json.parse (string.view state.filter)) event with
+        | true -> (
+          let updated := filter_state (filter := state.filter, remaining := state.remaining - 1);
+          (cons (updated, updated_later), true)
+        )
+        | false -> (cons (state, updated_later), later_selected)
+  )
 
 let {pub} filters_are_valid : str -> bool / alloc, fail oom, fail problem :=
   | filters -> match json.parse filters with
@@ -43,6 +77,15 @@ let filter_is_valid : ref json -> bool :=
       ∧ exact_hex_field_is_valid "authors" filter
       ∧ exact_hex_field_is_valid "#e" filter
       ∧ exact_hex_field_is_valid "#p" filter
+      ∧ nonnegative_number_field_is_valid "limit" filter
+      ∧ nonnegative_number_field_is_valid "since" filter
+      ∧ nonnegative_number_field_is_valid "until" filter
+
+let nonnegative_number_field_is_valid : str -> ref json -> bool :=
+  | name filter -> match json.member name filter with
+    | none -> true
+    | some (json.whole value) -> decide_bool (0 ≤ value)
+    | _ -> false
 
 let exact_hex_field_is_valid : str -> ref json -> bool :=
   | name filter -> match json.member name filter with
@@ -64,25 +107,6 @@ let exact_lower_hex_64 : bytes -> u32 -> bool :=
     | letter when 97 ≤ letter ∧ letter ≤ 102 -> exact_lower_hex_64 value (at + 1)
     | _ -> false
   | _ _ -> false
-
-let max_filter_limit : str -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, fail problem :=
-  | filters offset remaining current when remaining = 0 -> current
-  | filters offset remaining current -> (
-    let data := slice.drop offset (str.bytes filters);
-    match event_span data with
-      | none -> current
-      | some (start, end_at) -> match str.from_utf8 (take (end_at - start) (drop start data)) with
-        | err _ -> current
-        | ok source -> match json.member "limit" (json.parse source) with
-          | none -> 4294967295
-          | some (json.whole amount) when 0 ≤ amount ∧ amount < 4294967296 ->
-            max_filter_limit filters (offset + end_at) (remaining - 1) (max_u32 current (u32 amount))
-          | _ -> max_filter_limit filters (offset + end_at) (remaining - 1) current
-  )
-
-let max_u32 : u32 -> u32 -> u32 :=
-  | left right when left < right -> right
-  | left _ -> left
 
 let {pub} event_matches_any_filter : str -> ref json -> u32 -> u32 -> bool / alloc, fail oom, fail problem :=
   | filters event offset remaining when remaining = 0 -> false

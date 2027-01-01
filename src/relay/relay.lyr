@@ -1,7 +1,7 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
 let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
 let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events, raw_events)
-let env.package.src.nostr.filters.(filter_limit, filters_are_valid, raw_event_matches_any_filter)
+let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run)
 
@@ -524,7 +524,7 @@ let handle_request :
           let found := events_from_jsonl data;
           let ordered := sort_events found;
           let latest := latest_events ordered;
-          match send_subscription_events peer subscription filter_text (raw_events latest) (filter_limit filter_text) with
+          match send_subscription_events peer subscription (initial_filter_states filter_text) (raw_events latest) with
             | err e -> err e
             | ok _  -> complete_request peer subscriptions subscription filters
         )
@@ -591,22 +591,14 @@ let close_parts : str -> option string / alloc, fail oom, fail problem :=
   )
 
 let send_subscription_events :
-  ref tcp.stream -> ref string -> str -> list string -> u32 ->
+  ref tcp.stream -> ref string -> list filter_state -> list string ->
     result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
-  | peer subscription filters _ remaining when remaining = 0 -> ok ()
-  | peer subscription filters nil _ -> ok ()
-  | peer subscription filters (cons (raw, later)) remaining ->
-    send_subscription_event peer subscription filters raw later remaining
-
-let send_subscription_event :
-  ref tcp.stream -> ref string -> str -> string -> list string -> u32 ->
-    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
-  | peer subscription filters raw later remaining ->
-    match raw_event_matches_any_filter filters (string.view raw) with
-      | false -> send_subscription_events peer subscription filters later remaining
-      | true -> match send_event_line peer subscription (string.view raw) with
-        | err e -> err e
-        | ok _ -> send_subscription_events peer subscription filters later (remaining - 1)
+  | _ _ _ nil -> ok ()
+  | peer subscription filters (cons (raw, later)) -> match select_event_for_initial filters (string.view raw) with
+    | (updated, false) -> send_subscription_events peer subscription updated later
+    | (updated, true) -> match send_event_line peer subscription (string.view raw) with
+      | err cause -> err cause
+      | ok _ -> send_subscription_events peer subscription updated later
 
 let send_event_line :
   ref tcp.stream -> ref string -> str ->

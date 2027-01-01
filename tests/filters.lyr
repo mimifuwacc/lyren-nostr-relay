@@ -1,5 +1,7 @@
 // NIP-01 REQ commands require one or more filter objects.
-let env.package.src.nostr.filters.(filters_are_valid, raw_event_matches_any_filter)
+let env.package.src.nostr.filters.(filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
+let env.core.(bool.(bool), effect.(fail), failure.(oom), mem.(alloc), text.(str))
+let env.std.encoding.json.(problem)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -20,6 +22,16 @@ let main :=
       expect "${filters_are_valid "[{\"#e\":[\"abc\"]}]"}" "false"
     with it "rejects a short p tag filter"
       expect "${filters_are_valid "[{\"#p\":[\"abc\"]}]"}" "false"
+    with it "rejects a negative initial limit"
+      expect "${filters_are_valid "[{\"limit\":-1}]"}" "false"
+    with it "rejects a non-integer initial limit"
+      expect "${filters_are_valid "[{\"limit\":\"1\"}]"}" "false"
+    with it "does not return an event for a zero limit"
+      expect "${selects_one "[{\"kinds\":[1],\"limit\":0}]" "{\"kind\":1}"}" "false"
+    with it "applies each filter limit independently"
+      expect "${selects_second "[{\"kinds\":[1],\"limit\":1},{\"kinds\":[2],\"limit\":1}]" "{\"kind\":1}" "{\"kind\":2}"}" "true"
+    with it "does not let an exhausted filter consume another filter limit"
+      expect "${selects_second "[{\"kinds\":[1],\"limit\":0},{\"kinds\":[2],\"limit\":1}]" "{\"kind\":1}" "{\"kind\":2}"}" "true"
     with it "matches an exact id"
       expect "${raw_event_matches_any_filter "[{\"ids\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}]" "{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"}" "true"
     with it "does not match an id prefix"
@@ -48,3 +60,12 @@ let main :=
       expect "${raw_event_matches_any_filter "[{\"#t\":[\"x\"]}]" "{\"tags\":[[\"e\",\"x\"]]}"}" "false"
     with it "rejects tag-letter mismatch"
       expect "${raw_event_matches_any_filter "[{\"#e\":[\"x\"]}]" "{\"tags\":[[\"t\",\"x\"]]}"}" "false"
+
+let selects_one : str -> str -> bool / alloc, fail oom, fail problem :=
+  | filters event -> match select_event_for_initial (initial_filter_states filters) event with
+    | (_, selected) -> selected
+
+let selects_second : str -> str -> str -> bool / alloc, fail oom, fail problem :=
+  | filters first_event second_event -> match select_event_for_initial (initial_filter_states filters) first_event with
+    | (states, _) -> match select_event_for_initial states second_event with
+      | (_, selected) -> selected
