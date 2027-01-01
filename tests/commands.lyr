@@ -1,5 +1,5 @@
 // WebSocket command names are read as JSON, including legal whitespace.
-let env.package.src.relay.commands.(command_name, event_body)
+let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.core.(bool.(bool, decide_bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), option.(none, option, some), text.(str, string))
 let env.std.testing.(expect, it, suite)
 
@@ -21,6 +21,14 @@ let main :=
       expect "${missing (event_body "[\"EVENT\", {}, {}]")}" "true"
     with it "rejects a non-object EVENT argument"
       expect "${missing (event_body "[\"EVENT\", []]")}" "true"
+    with it "rejects an empty subscription id"
+      expect "${subscription_id_is_valid ""}" "false"
+    with it "accepts a 64-character subscription id"
+      expect "${subscription_id_is_valid "1234567890123456789012345678901234567890123456789012345678901234"}" "true"
+    with it "rejects a 65-character subscription id"
+      expect "${subscription_id_is_valid "12345678901234567890123456789012345678901234567890123456789012345"}" "false"
+    with it "counts a non-ASCII UTF-8 character once"
+      expect "${subscription_id_is_valid "🦒"}" "true"
 
 let missing : option a -> bool :=
   | none -> true

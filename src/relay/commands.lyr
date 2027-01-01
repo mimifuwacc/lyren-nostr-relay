@@ -1,5 +1,5 @@
 // Read a NIP-01 command name from a JSON array.
-let env.core.(effect.(attempt, fail), failure.(oom), mem.(alloc), option.(none, option, some), result.(ok), text.(str, string))
+let env.core.(array.(slice), bool.(bool, false, true), effect.(attempt, fail), failure.(oom), mem.(alloc), option.(none, option, some), result.(ok), num.(u8, u32), text.(bytes, str, string))
 let env.std.(encoding.json, encoding.json.(json, problem), list, list.(cons, list, nil))
 
 let {pub} command_name : str -> option string / alloc, fail oom :=
@@ -12,3 +12,16 @@ let {pub} event_body : str -> option string / alloc, fail oom :=
     | ok (json.items (cons (json.text "EVENT", cons (json.members fields, nil)))) ->
       some (json.encode (json.members fields))
     | _ -> none
+
+// NIP-01 subscription ids contain between 1 and 64 UTF-8 characters.
+let {pub} subscription_id_is_valid : str -> bool :=
+  | id -> match count_utf8_characters (str.bytes id) 0 (str.len id) 0 with
+    | count when 0 < count ∧ count ≤ 64 -> true
+    | _ -> false
+
+let count_utf8_characters : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | data at remaining count when remaining = 0 -> count
+  | data at remaining count when at < slice.len data -> match data[at] & 192 with
+    | 128 -> count_utf8_characters data (at + 1) (remaining - 1) count
+    | _ -> count_utf8_characters data (at + 1) (remaining - 1) (count + 1)
+  | _ _ _ count -> count

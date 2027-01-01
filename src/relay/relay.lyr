@@ -2,7 +2,7 @@
 let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
 let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events, raw_events)
 let env.package.src.nostr.filters.(filter_limit, filters_are_valid, raw_event_matches_any_filter)
-let env.package.src.relay.commands.(command_name, event_body)
+let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run)
 
 let env.core.(
@@ -577,7 +577,7 @@ let request_parts : str -> option (string, string) / alloc, fail oom, fail probl
   | payload -> (
     let command := json.parse payload;
     match command with
-      | json.items (cons (json.text "REQ", cons (json.text id, filters))) ->
+      | json.items (cons (json.text "REQ", cons (json.text id, filters))) when subscription_id_is_valid (string.view id) ->
         some (json.encode (json.text id), json.encode (json.items filters))
       | _ -> none
   )
@@ -586,7 +586,7 @@ let close_parts : str -> option string / alloc, fail oom, fail problem :=
   | payload -> (
     let command := json.parse payload;
     match command with
-      | json.items (cons (json.text "CLOSE", cons (json.text id, nil))) -> some (json.encode (json.text id))
+      | json.items (cons (json.text "CLOSE", cons (json.text id, nil))) when subscription_id_is_valid (string.view id) -> some (json.encode (json.text id))
       | _ -> none
   )
 
