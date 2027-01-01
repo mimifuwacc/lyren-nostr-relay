@@ -1,0 +1,14 @@
+// Initial milestone: serve NIP-11 relay information over HTTP.
+let env.core.(effect.(fail), failure.(oom), mem.(alloc, ref), text.(string))
+let env.std.(http, http.(get, missing, reply, request))
+
+let main :=
+  | () -> http.serve 8080 (http.at_localhost 8080 app) ()
+
+let app : request -> ref s -> reply s / alloc, fail oom :=
+  | (get "/") _ ->
+    http.with_field "Content-Type" "application/nostr+json" (http.json """
+      {"name":"lyren-nostr-relay","description":"Nostr relay written in Lyren",
+       "supported_nips":[11],"software":"lyren-nostr-relay","version":"0.1.0"}
+      """)
+  | _ _ -> missing
