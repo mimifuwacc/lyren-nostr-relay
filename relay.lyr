@@ -270,9 +270,15 @@ let handle_event :
                 | none -> send_notice peer "malformed event id"
                 | some id -> match is_ephemeral_event raw with
                   | true -> send_ok peer id true ""
-                  | false -> match save_event raw with
-                    | err _ -> send_ok peer id false "error: event storage failed"
-                    | ok _  -> send_ok peer id true ""
+                  | false -> match load_events () with
+                    | err _ -> match save_event raw with
+                      | err _ -> send_ok peer id false "error: event storage failed"
+                      | ok _  -> send_ok peer id true ""
+                    | ok stored -> match event_already_stored (string.view stored) id with
+                      | true -> send_ok peer id true ""
+                      | false -> match save_event raw with
+                        | err _ -> send_ok peer id false "error: event storage failed"
+                        | ok _  -> send_ok peer id true ""
     )
   )
 
@@ -377,6 +383,27 @@ let load_events : () -> result string io_error / async, process, alloc, fail oom
   | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
     | err cause -> err cause
     | ok done   -> ok done.text
+
+let event_already_stored : str -> bytes -> bool :=
+  | data id -> event_exists_after data id 0 (str.len data)
+
+let event_exists_after : str -> bytes -> u32 -> u32 -> bool :=
+  | data id offset remaining when remaining = 0 -> false
+  | data id offset remaining -> (
+    let tail := slice.drop offset (str.bytes data);
+    match first (str.bytes "\n") tail with
+      | found line_length -> match str.from_utf8 (slice.take line_length tail) with
+        | err _ -> event_exists_after data id (offset + line_length + 1) (remaining - 1)
+        | ok line -> match event_id line with
+          | some prior when slice.len prior = slice.len id -> bytes_equal_at id prior 0 0 (slice.len id)
+            ∨ event_exists_after data id (offset + line_length + 1) (remaining - 1)
+          | _ -> event_exists_after data id (offset + line_length + 1) (remaining - 1)
+      | _ -> match str.from_utf8 tail with
+        | err _ -> false
+        | ok line -> match event_id line with
+          | some prior when slice.len prior = slice.len id -> bytes_equal_at id prior 0 0 (slice.len id)
+          | _ -> false
+  )
 
 let stored_event := (
   id : str,
