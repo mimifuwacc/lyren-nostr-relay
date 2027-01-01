@@ -1,13 +1,27 @@
 // Append-only JSONL event storage shared by the relay command handlers.
+let env.package.protocol.(event_id, event_integer_field, event_kind, event_pubkey)
+
 let env.core.(
-  effect.(fail),
-  failure.(oom),
-  mem.(alloc),
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom, zero_divisor),
+  mem.(alloc, ref),
+  num.(i64, u8, u32),
+  option.(none, option, some),
   result.(err, ok, result),
   task.(async),
-  text.(str, string),
+  text.(bytes, str, string),
 )
-let env.std.(host.(io_error, tool, with_argument, with_input), process)
+let env.std.(
+  encoding.json, encoding.json.(json, problem),
+  host.(io_error, tool, with_argument, with_input),
+  list, list.(cons, list, nil, reverse),
+  process, slice, slice.(drop, take),
+  text.(cut),
+  text.rules.substrings.(first, found),
+)
 
 let {pub} save_event : str -> result () io_error / async, process, alloc, fail oom :=
   | raw -> (
@@ -26,3 +40,245 @@ let {pub} load_events : () -> result string io_error / async, process, alloc, fa
   | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
     | err cause -> err cause
     | ok done   -> ok done.text
+
+
+let {pub} events_from_jsonl : ref string -> list stored_event / alloc, fail oom, fail problem :=
+  | source -> collect_events source 0 (str.len (string.view source)) nil
+
+let {pub} sort_events : list stored_event -> list stored_event / alloc, diverge, fail oom, fail zero_divisor :=
+  | events -> sort_stored_events (stored_event_count events) events
+
+let {pub} latest_events : list stored_event -> list stored_event / alloc, fail oom :=
+  | events -> retain_replaceable events nil
+
+let {pub} raw_events : list stored_event -> list string / alloc, fail oom :=
+  | events -> stored_raw_events events
+
+let byte_is : bytes -> u32 -> u8 -> bool :=
+  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
+  | _ _ _ -> false
+
+let {pub} stored_event := (
+  id : string,
+  pubkey : string,
+  kind : i64,
+  d : string,
+  created_at : i64,
+  raw : string,
+)
+
+let stored_order : i64 -> str -> i64 -> str -> bool :=
+  | left_time left_id right_time right_id -> match left_time with
+    | _ when right_time < left_time -> true
+    | _ when left_time < right_time -> false
+    | _ -> event_id_before (str.bytes left_id) (str.bytes right_id) 0
+
+let event_id_before : bytes -> bytes -> u32 -> bool :=
+  | left right at when at = slice.len left -> at < slice.len right
+  | left right at when at < slice.len left ∧ at < slice.len right -> match left[at] with
+    | byte when byte < right[at] -> true
+    | byte when right[at] < byte -> false
+    | _ -> event_id_before left right (at + 1)
+  | _ _ _ -> false
+
+let sort_stored_events : u32 -> list stored_event -> list stored_event / alloc, diverge, fail oom, fail zero_divisor :=
+  | count events when count < 2 -> events
+  | count events -> match split_stored_events events false nil nil with
+    | (left, right) -> (
+      let left_count := div 2 count + mod count 2;
+      let right_count := count - left_count;
+      merge_stored_events count
+        (sort_stored_events left_count left)
+        (sort_stored_events right_count right)
+    )
+
+let stored_event_count : ref (list stored_event) -> u32 :=
+  | nil -> 0
+  | cons (_, rest) -> 1 + stored_event_count rest
+
+let stored_raw_events : list stored_event -> list string / alloc, fail oom :=
+  | nil -> nil
+  | cons (event, later) -> cons (event.raw, stored_raw_events later)
+
+let split_stored_events : list stored_event -> bool -> list stored_event -> list stored_event ->
+    (list stored_event, list stored_event) / alloc, fail oom :=
+  | nil _ left right -> (left, right)
+  | (cons (event, rest)) false left right -> split_stored_events rest true (cons (event, left)) right
+  | (cons (event, rest)) true left right -> split_stored_events rest false left (cons (event, right))
+
+let merge_stored_events : u32 -> list stored_event -> list stored_event ->
+    list stored_event / alloc, diverge, fail oom :=
+  | _ nil right -> right
+  | _ left nil -> left
+  | 0 left _ -> left
+  | remaining (cons (left_event, left_rest)) (cons (right_event, right_rest)) ->
+    match stored_order left_event.created_at (string.view left_event.id)
+      right_event.created_at (string.view right_event.id) with
+      | true -> cons (left_event, merge_stored_events (remaining - 1) left_rest (cons (right_event, right_rest)))
+      | false -> cons (right_event, merge_stored_events (remaining - 1) (cons (left_event, left_rest)) right_rest)
+
+let collect_events :
+  ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
+  | source offset remaining stored when remaining = 0 -> stored
+  | source offset remaining stored -> (
+    let tail := slice.drop offset (str.bytes (string.view source));
+    match first (str.bytes "\n") tail with
+      | found line_length -> match str.from_utf8 (slice.take line_length tail) with
+        | err _ -> collect_events source (offset + line_length + 1) (remaining - 1) stored
+        | ok line -> match stored_event_from_line line with
+          | none -> collect_events source (offset + line_length + 1) (remaining - 1) stored
+          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+            collect_events source (offset + line_length + 1) (remaining - 1)
+              (cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored))
+      | _ -> match str.from_utf8 tail with
+        | err _ -> stored
+        | ok line -> match stored_event_from_line line with
+          | none -> stored
+          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+            cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
+  )
+
+let stored_event_from_line : str -> option (string, string, i64, string, i64, string) / alloc, fail oom, fail problem :=
+  | line -> match stored_event_fields line with
+    | none -> none
+    | some (created_at, kind) -> stored_event_identity line created_at kind (stored_event_d line)
+
+let stored_event_fields : str -> option (i64, i64) / alloc, fail oom, fail problem :=
+  | line -> match (event_integer_field "created_at" line, event_kind line) with
+      | (some created_at, some kind) -> some (created_at, kind)
+      | _ -> none
+
+let stored_event_d : str -> string / alloc, fail oom, fail problem :=
+  | line -> match d_tag_raw line (str.len line) with
+    | some value -> value
+    | none -> ""
+
+let d_tag_raw : str -> u32 -> option string / alloc, fail oom :=
+  | line left when left = 0 -> none
+  | line left -> match cut "\"tags\"" line with
+    | none -> none
+    | some (before, after_name) -> match last_json_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> scan_d_tag_value after_name
+      | some 44 -> scan_d_tag_value after_name
+      | _ -> d_tag_raw after_name (left - 1)
+
+let scan_d_tag_value : str -> option string / alloc, fail oom :=
+  | after_name -> (
+    let data := str.bytes after_name;
+    let colon := skip_json_space data 0;
+    let value_at := skip_json_space data (colon + 1);
+    match byte_is data colon 58 ∧ byte_is data value_at 91 with
+      | true -> scan_d_tag data (value_at + 1) (slice.len data - value_at - 1)
+      | false -> none
+  )
+
+let scan_d_tag : bytes -> u32 -> u32 -> option string / alloc, fail oom :=
+  | data at left when left = 0 -> none
+  | data at left when at < slice.len data ∧ byte_is data at 34 -> (
+    let prior := last_json_nonspace data at;
+    match prior with
+      | some 91 -> match byte_is data (at + 1) 100 ∧ byte_is data (at + 2) 34 with
+        | true -> match d_value_start data (at + 3) left with
+          | none -> scan_d_tag data (at + 1) (left - 1)
+          | some value_start -> match json_string_end data (value_start + 1) (slice.len data - value_start - 1) false with
+            | none -> scan_d_tag data (at + 1) (left - 1)
+            | some value_end -> match str.from_utf8 (slice.take (value_end - value_start - 1) (slice.drop (value_start + 1) data)) with
+              | err _ -> none
+              | ok value -> some (string.copy value)
+        | false -> scan_d_tag data (at + 1) (left - 1)
+      | _ -> scan_d_tag data (at + 1) (left - 1)
+  )
+  | data at left -> scan_d_tag data (at + 1) (left - 1)
+
+let d_value_start : bytes -> u32 -> u32 -> option u32 :=
+  | data at _ -> (
+    let comma := skip_json_space data at;
+    let quote := skip_json_space data (comma + 1);
+    match byte_is data comma 44 ∧ byte_is data quote 34 with
+      | true -> some quote
+      | false -> none
+  )
+
+let skip_json_space : bytes -> u32 -> u32 :=
+  | data at -> match at with
+    | _ when at < slice.len data ∧ (data[at] = 32 ∨ data[at] = 9 ∨ data[at] = 10 ∨ data[at] = 13) ->
+      skip_json_space data (at + 1)
+    | _ -> at
+
+let json_string_end : bytes -> u32 -> u32 -> bool -> option u32 :=
+  | data at left _ when left = 0 -> none
+  | data at left true when at < slice.len data -> json_string_end data (at + 1) (left - 1) false
+  | data at left false when at < slice.len data ∧ byte_is data at 92 -> json_string_end data (at + 1) (left - 1) true
+  | data at left false when at < slice.len data ∧ byte_is data at 34 -> some at
+  | data at left false when at < slice.len data -> json_string_end data (at + 1) (left - 1) false
+  | _ _ _ _ -> none
+
+let last_json_nonspace : bytes -> u32 -> option u8 :=
+  | data at when at = 0 -> none
+  | data at when at ≤ slice.len data -> match data[at - 1] with
+    | 32 -> last_json_nonspace data (at - 1)
+    | 9 -> last_json_nonspace data (at - 1)
+    | 10 -> last_json_nonspace data (at - 1)
+    | 13 -> last_json_nonspace data (at - 1)
+    | byte -> some byte
+  | _ _ -> none
+
+let stored_event_identity : str -> i64 -> i64 -> string ->
+    option (string, string, i64, string, i64, string) / alloc, fail oom :=
+  | line created_at kind d -> match event_pubkey line with
+    | none -> none
+    | some pubkey_bytes -> match event_id line with
+      | none -> none
+      | some id_bytes -> match (str.from_utf8 pubkey_bytes, str.from_utf8 id_bytes) with
+        | (ok pubkey, ok id) -> some (
+          string.copy id,
+          string.copy pubkey,
+          kind,
+          d,
+          created_at,
+          string.copy line
+        )
+        | _ -> none
+
+let same_text : str -> str -> bool :=
+  | left right when str.len left = str.len right -> match first (str.bytes left) (str.bytes right) with
+    | found 0 -> true
+    | _ -> false
+  | _ _ -> false
+
+let d_tag : ref json -> string / alloc, fail oom :=
+  | event -> match json.member "tags" event with
+    | some (json.items tags) -> match find_d_tag tags with
+      | some value -> value
+      | none -> ""
+    | _ -> ""
+
+let find_d_tag : ref (list json) -> option string / alloc, fail oom :=
+  | nil -> none
+  | cons (json.items row, later) -> match row with
+    | cons (json.text name, cons (json.text value, _)) -> match same_text (string.view name) "d" with
+      | true -> some (string.copy (string.view value))
+      | false -> find_d_tag later
+    | _ -> find_d_tag later
+  | _ -> none
+
+let retain_replaceable : list stored_event -> list stored_event -> list stored_event / alloc, fail oom :=
+  | nil retained -> list.reverse retained
+  | (cons (event, rest)) retained -> match replaceable_kind event.kind with
+    | false -> retain_replaceable rest (cons (event, retained))
+    | true -> match has_replaceable_key event.kind (string.view event.pubkey) (string.view event.d) retained with
+      | true -> retain_replaceable rest retained
+      | false -> retain_replaceable rest (cons (event, retained))
+
+let replaceable_kind : i64 -> bool :=
+  | kind -> decide_bool (kind = 0) ∨ decide_bool (kind = 3)
+      ∨ (10000 ≤ kind ∧ kind < 20000)
+      ∨ (30000 ≤ kind ∧ kind < 40000)
+
+let has_replaceable_key : i64 -> str -> str -> ref (list stored_event) -> bool :=
+  | kind _ _ nil -> false
+  | kind pubkey d (cons (prior, rest)) ->
+    (decide_bool (kind = prior.kind)
+      ∧ same_text pubkey (string.view prior.pubkey)
+      ∧ (kind < 30000 ∨ same_text d (string.view prior.d)))
+      ∨ has_replaceable_key kind pubkey d rest

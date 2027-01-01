@@ -4,7 +4,7 @@ let crypto        := lib (name := "crypto")
 
 let protocol      := lib (name := "protocol", deps := [crypto])
 
-let storage       := lib (name := "storage")
+let storage       := lib (name := "storage", deps := [protocol])
 
 let filters       := lib (name := "filters")
 
