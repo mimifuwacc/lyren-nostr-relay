@@ -15,5 +15,7 @@ The cryptographic helpers use `openssl` and `xxd` from `PATH`.
 
 ## Protocol support
 
-The initial milestone serves NIP-11 relay information over HTTP. NIP-01 WebSocket
-commands, event validation, subscriptions, and persistence are still being implemented.
+The executable serves NIP-11 relay information over HTTP. The `crypto.lyr` and
+`protocol.lyr` modules implement NIP-01 event ID and BIP-340 signature validation.
+WebSocket framing, command routing, subscriptions, and event storage remain to be
+integrated, so the executable is not yet a NIP-01 relay.
