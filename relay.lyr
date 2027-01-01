@@ -139,6 +139,7 @@ let websocket_session :
     let frame := mut (vec.empty_in room ());
     match receive_at_least peer frame 2 with
       | 0 -> ok ()
+      | _ when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok ()
       | _ when 2 ≤ vec.len frame -> match frame[1] & 127 with
         | 126 -> match receive_at_least peer frame 8 with
           | 0 -> ok ()
@@ -183,6 +184,7 @@ let receive_at_least :
 let receive_command :
   ref tcp.stream -> mut (vec u8) -> provider -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
     result bool io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | peer frame room total start opcode k0 k1 k2 k3 when total > 131072 -> ok false
   | peer frame room total start opcode k0 k1 k2 k3 -> match reserve total frame with
     | err _ -> ok true
     | ok _  -> match receive_at_least peer frame total with
@@ -284,8 +286,12 @@ let event_id_after : str -> u32 -> option bytes :=
   | raw left -> match cut "\"id\"" raw with
     | none -> none
     | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
-      | some 123 -> event_id_colon after_name
-      | some 44 -> event_id_colon after_name
+      | some 123 -> match event_id_colon after_name with
+        | some id -> some id
+        | none -> event_id_after after_name (left - 1)
+      | some 44 -> match event_id_colon after_name with
+        | some id -> some id
+        | none -> event_id_after after_name (left - 1)
       | _ -> event_id_after after_name (left - 1)
 
 let event_id_colon : str -> option bytes :=
