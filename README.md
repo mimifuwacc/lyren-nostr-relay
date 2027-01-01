@@ -4,7 +4,7 @@ A Nostr relay implemented in Lyren.
 
 ## Source layout
 
-- `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and process-backed file I/O.
+- `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and filesystem-backed persistence.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
 - `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
 - `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
@@ -18,8 +18,8 @@ A Nostr relay implemented in Lyren.
 ## Build and run
 
 Enter the pinned Nix development environment with `nix develop`, or install
-`direnv` and run `direnv allow` once. The shell provides Lyren and the platform
-storage utility used by the current append-only event store.
+`direnv` and run `direnv allow` once. The shell provides the pinned Lyren
+compiler and standard library.
 
 ```sh
 lyr build //package:relay
@@ -29,6 +29,9 @@ lyr test //package:crypto_vectors
 
 The relay listens on `127.0.0.1:8080`. Accepted events are appended to
 `.data/relay-events.jsonl` in the working directory.
+
+The append-only event log is read and written with Lyren's `env.std.fs` API.
+Malformed JSONL records are skipped when the log is read.
 
 ## Protocol support
 
@@ -64,8 +67,9 @@ between fragments. Non-IPv4 listener configuration remains incomplete.
 
 The source passes `lyr check` and the protocol, crypto, filter, storage, command,
 and WebSocket payload suites. The current Lyren Coda backend fails to generate the full relay
-binary for the Linux target with `unsupported expression`; the full runtime
-behavior has not yet been verified against a generated relay binary.
+binary for the Linux target with `unsupported expression`, and does not support
+the relay's network effect for the macOS target. The full runtime behavior has
+not yet been verified against a generated relay binary.
 
 ## Cryptographic assurance
 

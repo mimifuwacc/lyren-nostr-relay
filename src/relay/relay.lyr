@@ -23,8 +23,9 @@ let env.std.(
   channel.(close, held, line, pair, receive, send),
   encoding.json, encoding.json.(json, problem),
   list, list.(cons, list, nil, reverse),
-  host.(finished, io_error, tool, with_argument, with_input),
-  net.tcp, process, slice,
+  fs,
+  host.(finished, io_error, missing),
+  net.tcp, slice,
   slice.(drop, take),
   text.(cut),
   text.rules.substrings.(first, found),
@@ -39,28 +40,26 @@ let answer_context := (publisher : line, header_room : u32)
 let websocket_message := (opcode : u8, fin : bool, payload : string)
 let websocket_action := (continue_reading : bool, graceful_close : bool)
 
-let save_event : str -> bytes -> result bool io_error / async, process, alloc, fail oom :=
-  | raw id -> (
-    let record := "${raw}\n";
-    let command :=
-      tool "sh"
-        |> with_argument "-c"
-        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'if grep -Eq '\''\"id\"[[:space:]]*:[[:space:]]*\"'\''\"$1\"'\''\"'\'' .data/relay-events.jsonl 2>/dev/null; then printf duplicate; else cat >> .data/relay-events.jsonl && printf stored; fi' relay ${string.view (event_id_text id)}"
-        |> with_input record;
-    match process.output command with
-      | err cause -> err cause
-      | ok done   -> ok (decide_bool (done.text = "stored"))
-  )
-
-let event_id_text : bytes -> string / alloc, fail oom :=
-  | id -> match str.from_utf8 id with
-    | err _ -> string.copy ""
-    | ok text -> string.copy text
-
-let load_events : () -> result string io_error / async, process, alloc, fail oom :=
-  | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
+let save_event : str -> bytes -> result bool io_error / alloc, fail oom, fs.read, fs.write :=
+  | raw id -> match fs.create_dir_all ".data" with
     | err cause -> err cause
-    | ok done   -> ok done.text
+    | ok _ -> match fs.read_to_string ".data/relay-events.jsonl" with
+      | ok stored -> match event_already_stored (string.view stored) id with
+        | true -> ok false
+        | false -> append_event_record raw
+      | err missing -> append_event_record raw
+      | err cause -> err cause
+
+let append_event_record : str -> result bool io_error / alloc, fail oom, fs.write :=
+  | raw -> match fs.append_text ".data/relay-events.jsonl" "${raw}\n" with
+    | err cause -> err cause
+    | ok _ -> ok true
+
+let load_events : () -> result string io_error / alloc, fail oom, fs.read :=
+  | () -> match fs.read_to_string ".data/relay-events.jsonl" with
+    | err missing -> ok (string.copy "")
+    | err cause -> err cause
+    | ok data -> ok data
 
 let main :=
   | () -> match pair () with
@@ -78,7 +77,7 @@ let main :=
     )
 
 let serve :
-  relay_context -> ref tcp.listener -> u32 / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  relay_context -> ref tcp.listener -> u32 / async, net, fs.read, fs.write, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | context at -> match context with
     | relay_context (publisher := publisher, workers := workers) -> (
     let a_input := worker_input (publisher := publisher, listener := at);
@@ -98,12 +97,12 @@ let serve :
     )
 
 let worker :
-  worker_input -> () / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  worker_input -> () / async, net, fs.read, fs.write, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | input -> match input with
     | worker_input (publisher := publisher, listener := at) -> worker_loop publisher at
 
 let worker_loop :
-  line -> ref tcp.listener -> () / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  line -> ref tcp.listener -> () / async, net, fs.read, fs.write, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher at -> (
     let context := answer_context (publisher := publisher, header_room := 8192);
     match tcp.accept at (answer context) with
@@ -113,7 +112,7 @@ let worker_loop :
 
 let answer :
   answer_context -> ref tcp.stream ->
-    u32 / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    u32 / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | context peer -> match context with
     | answer_context (publisher := publisher, header_room := header_room) -> (
     let room    := arena header_room;
@@ -142,7 +141,7 @@ let read_headers :
 let route :
   line -> ref tcp.stream -> str ->
     result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer request -> match first (str.bytes "OPTIONS ") (str.bytes request) with
     | found 0 ->
       respond peer (
@@ -183,7 +182,7 @@ let valid_websocket_request : str -> bool / alloc, state, fail bounds, fail oom,
 let upgrade :
   line -> ref tcp.stream -> str ->
     result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer request -> match cut "Sec-WebSocket-Key: " request with
     | some (_, after_key) -> match cut "\r\n" after_key with
       | some (key, _) ->
@@ -209,7 +208,7 @@ let upgrade :
 let websocket_session :
   line -> ref tcp.stream ->
     result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer -> match pair () with
     | err cause -> err cause
     | ok (updates, receiver) -> match register (ref publisher) updates with
@@ -221,7 +220,7 @@ let websocket_session :
       | ok _ -> websocket_session_ready publisher peer updates receiver
 
 let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing receiver -> with scope 1
     let room := arena 1048576
     let writer_room := arena 1048576
@@ -241,7 +240,7 @@ let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
       | err cause -> err cause
       | ok _ -> writing
 
-let websocket_writer_start : ref tcp.stream -> line -> provider -> result () io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+let websocket_writer_start : ref tcp.stream -> line -> provider -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer receiver room -> (
     let empty := vec.empty_in room ();
     let subscriptions := mut empty;
@@ -249,7 +248,7 @@ let websocket_writer_start : ref tcp.stream -> line -> provider -> result () io_
   )
 
 let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame fragment_opcode fragments -> match read_websocket_frame peer frame with
     | err cause -> err cause
     | ok none -> ok false
@@ -263,7 +262,7 @@ let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8
       | _ -> ok false
 
 let read_control_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame fragment_opcode fragments message -> match process_websocket_message publisher outgoing room message with
     | err cause -> err cause
     | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
@@ -273,7 +272,7 @@ let read_control_message : line -> ref tcp.stream -> line -> provider -> mut (ve
     | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
 
 let read_data_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
     | false -> ok false
     | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
@@ -283,7 +282,7 @@ let read_data_message : line -> ref tcp.stream -> line -> provider -> mut (vec u
     )
 
 let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame fragment_opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
     | false -> ok false
     | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
@@ -293,7 +292,7 @@ let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mu
     )
 
 let finish_text_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> mut (vec u8) ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame fragments -> match str.from_utf8 (vec.view fragments) with
     | err _ -> ok false
     | ok text -> match process_websocket_message publisher outgoing room (websocket_message (opcode := 1, fin := true, payload := string.copy text)) with
@@ -306,7 +305,7 @@ let finish_text_message : line -> ref tcp.stream -> line -> provider -> mut (vec
       | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
 
 let process_websocket_message : line -> ref line -> provider -> websocket_message ->
-    result websocket_action io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result websocket_action io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | publisher outgoing room message -> match message.opcode with
     | 8 -> match queue_text outgoing (string.view "X${string.view message.payload}") with
       | err e -> err e
@@ -327,7 +326,7 @@ let queue_notice : ref line -> str -> result () io_error / async, net, alloc, fa
   | outgoing text -> queue_text outgoing (string.view "[\"NOTICE\",\"${text}\"]")
 
 let handle_client_command : ref line -> provider -> line -> str ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | outgoing room publisher payload -> match command_name payload with
     | some name when string.view name = "EVENT" -> match event_body payload with
       | some raw -> handle_event outgoing room publisher (string.view raw)
@@ -337,7 +336,7 @@ let handle_client_command : ref line -> provider -> line -> str ->
     | _ -> queue_notice outgoing (string.view "unsupported NIP-01 command")
 
 let websocket_writer : ref tcp.stream -> line -> provider -> mut (vec subscription) ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer receiver room subscriptions -> match receive (ref receiver) with
     | err cause -> err cause
     | ok none -> ok ()
@@ -347,7 +346,7 @@ let websocket_writer : ref tcp.stream -> line -> provider -> mut (vec subscripti
       | ok true -> websocket_writer peer receiver room subscriptions
 
 let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) -> str ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer room subscriptions message -> match cut "E" message with
     | some ("", event) -> match broadcast_live_event peer subscriptions event with
       | err cause -> err cause
@@ -382,7 +381,7 @@ let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) 
               | ok _ -> ok true
             | _ -> ok true
 
-let handle_writer_command : ref tcp.stream -> mut (vec subscription) -> str -> result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+let handle_writer_command : ref tcp.stream -> mut (vec subscription) -> str -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer subscriptions payload -> match command_name payload with
     | some name when string.view name = "REQ" -> handle_request peer subscriptions payload
     | some name when string.view name = "CLOSE" -> match close_parts payload with
@@ -391,13 +390,13 @@ let handle_writer_command : ref tcp.stream -> mut (vec subscription) -> str -> r
     | _ -> send_notice peer "unsupported NIP-01 command"
 
 let read_websocket_frame : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame -> match receive_at_least peer frame 2 with
     | 0 -> ok none
     | _ -> process_websocket_frame peer frame
 
 let process_websocket_frame : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok none
   | peer frame when 2 ≤ vec.len frame -> match frame[1] & 127 with
     | 126 -> process_websocket_16 peer frame
@@ -406,7 +405,7 @@ let process_websocket_frame : ref tcp.stream -> mut (vec u8) ->
   | _ _ -> ok none
 
 let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer frame -> match receive_at_least peer frame 8 with
     | _ when 8 ≤ vec.len frame -> (
       let length := u32 frame[2] << 8 | u32 frame[3];
@@ -417,7 +416,7 @@ let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
     | _ -> ok none
 
 let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer frame when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
     let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
     match length with
@@ -427,13 +426,13 @@ let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
   | _ _ -> ok none
 
 let process_websocket_short : ref tcp.stream -> mut (vec u8) -> u8 ->
-    result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame length when 6 ≤ vec.len frame ->
     continue_websocket_command peer frame (6 + u32 length) 6 (frame[0] & 15) (frame[0] & 128 > 0) frame[2] frame[3] frame[4] frame[5]
   | _ _ _ -> ok none
 
 let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
-    result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame total start opcode fin k0 k1 k2 k3 -> receive_command peer frame total start opcode fin k0 k1 k2 k3
 
 let receive_at_least :
@@ -505,12 +504,12 @@ let unmask :
 let handle_event :
   ref line -> provider -> line -> str ->
     result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame_room publisher raw -> handle_event_line peer frame_room publisher raw
 
 let handle_event_line :
   ref line -> provider -> line -> str ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer room publisher raw -> match first (str.bytes "\n") (str.bytes raw) with
     | found _ -> queue_notice peer (string.view "event must use one JSON line")
     | _ -> match first (str.bytes "\r") (str.bytes raw) with
@@ -523,7 +522,7 @@ let handle_event_line :
 
 let handle_invalid_event :
   ref line -> str ->
-    result () io_error / async, net, process, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
   | peer raw -> match event_id raw with
     | none -> queue_notice peer (string.view "malformed event id")
     | some id -> send_ok_queued peer id false "invalid: event validation failed"
@@ -537,7 +536,7 @@ let send_ok_queued : ref line -> bytes -> bool -> str -> result () io_error / as
 
 let handle_valid_event :
   ref line -> line -> str -> bytes ->
-    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
   | peer publisher raw id -> match is_ephemeral_event raw with
     | true -> match send_ok_queued peer id true "" with
       | err e -> err e
@@ -551,21 +550,21 @@ let is_ephemeral_event : str -> bool / alloc, fail oom :=
 
 let persist_unseen_event :
   ref line -> line -> str -> bytes ->
-    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
   | peer publisher raw id -> match load_events () with
     | err _ -> persist_event peer publisher raw id
     | ok stored -> handle_stored_events peer publisher raw id stored
 
 let handle_stored_events :
   ref line -> line -> str -> bytes -> string ->
-    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
   | peer publisher raw id stored -> match event_already_stored (string.view stored) id with
     | true -> send_ok_queued peer id true ""
     | false -> persist_event peer publisher raw id
 
 let persist_event :
   ref line -> line -> str -> bytes ->
-    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
   | peer publisher raw id -> match save_event raw id with
     | err _ -> send_ok_queued peer id false "error: event storage failed"
     | ok false -> send_ok_queued peer id true ""
@@ -574,7 +573,7 @@ let persist_event :
       | ok _ -> publish (ref publisher) raw
 
 let validate_event :
-  provider -> str -> bool / alloc, async, process, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  provider -> str -> bool / alloc, async, fs.read, fs.write, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | room raw -> event_is_valid room raw
 
 let byte_is : bytes -> u32 -> u8 -> bool :=
@@ -611,7 +610,7 @@ let event_exists_after : str -> bytes -> u32 -> u32 -> bool :=
 let handle_request :
   ref tcp.stream -> mut (vec subscription) -> str ->
     result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer subscriptions payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
     | some (subscription, filters) -> match filters_are_valid (string.view filters) with
