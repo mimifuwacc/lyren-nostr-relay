@@ -5,7 +5,7 @@ let env.core.(
   arith.(div, mod),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail),
+  effect.(attempt, diverge, fail),
   failure.(oom, zero_divisor),
   mem.(alloc, ref),
   num.(i64, u8, u32),
@@ -21,7 +21,7 @@ let env.std.(
   text.rules.substrings.(first, found),
 )
 
-let {pub} events_from_jsonl : ref string -> list stored_event / alloc, fail oom, fail problem :=
+let {pub} events_from_jsonl : ref string -> list stored_event / alloc, fail oom :=
   | source -> collect_events source 0 (str.len (string.view source)) nil
 
 let {pub} sort_events : list stored_event -> list stored_event / alloc, diverge, fail oom, fail zero_divisor :=
@@ -93,7 +93,7 @@ let merge_stored_events : u32 -> list stored_event -> list stored_event ->
       | false -> cons (right_event, merge_stored_events (remaining - 1) (cons (left_event, left_rest)) right_rest)
 
 let collect_events :
-  ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
+  ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom :=
   | source offset remaining stored when remaining = 0 -> stored
   | source offset remaining stored -> (
     let tail := slice.drop offset (str.bytes (string.view source));
@@ -113,10 +113,17 @@ let collect_events :
             cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
   )
 
-let stored_event_from_line : str -> option (string, string, i64, string, i64, string) / alloc, fail oom, fail problem :=
-  | line -> match stored_event_fields line with
-    | none -> none
-    | some (created_at, kind) -> stored_event_identity line created_at kind (stored_event_d line)
+let stored_event_from_line : str -> option (string, string, i64, string, i64, string) / alloc, fail oom :=
+  | line -> (
+    let checked := with attempt problem
+      match stored_event_fields line with
+        | none -> none
+        | some (created_at, kind) ->
+          stored_event_identity line created_at kind (stored_event_d line);
+    match checked with
+    | err _ -> none
+    | ok event -> event
+  )
 
 let stored_event_fields : str -> option (i64, i64) / alloc, fail oom, fail problem :=
   | line -> match (event_integer_field "created_at" line, event_kind line) with

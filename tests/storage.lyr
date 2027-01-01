@@ -7,6 +7,8 @@ let main :=
   | () -> with suite
     with it "returns no events for an empty log"
       expect "${empty (events_from_jsonl (string.copy ""))}" "true"
+    with it "skips malformed JSONL records"
+      expect "${count (events_from_jsonl (string.copy "{broken}\n{\"id\":\"valid\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}"))}" "1"
     with it "deduplicates event ids already present in the log"
       expect "${count (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"same\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}\n{\"id\":\"same\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}"))))}" "1"
     with it "replaces equivalent escaped d tag values"
