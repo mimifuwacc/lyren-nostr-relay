@@ -14,8 +14,7 @@ let env.core.(
 )
 let env.std.(
   encoding.json,
-  encoding.json.(json, items, members, text, whole),
-  encoding.json.(encode, member, parse, problem),
+  encoding.json.(json, problem),
   list.(cons, list, nil),
 )
 
@@ -50,7 +49,7 @@ let read_event : ref json -> string -> option event /
   ) with
     | (some id, some pubkey, some created_at, some kind,
        some tags_json, some content, some signature) -> match tags_json with
-       | items tags
+       | json.items tags
       when decide_bool (
         str.len (string.view id) = 64
         ∧ str.len (string.view pubkey) = 64
@@ -84,12 +83,12 @@ let read_event : ref json -> string -> option event /
 
 let text_field : ref json -> str -> option string / alloc, fail oom :=
   | value name -> match json.member name value with
-    | some (text field) -> some "${field}"
+    | some (json.text field) -> some "${field}"
     | _                 -> none
 
 let number_field : ref json -> str -> option i64 :=
   | value name -> match json.member name value with
-    | some (whole number) -> some number
+    | some (json.whole number) -> some number
     | _                   -> none
 
 let quoted_field : ref json -> str -> string / alloc, fail oom :=
@@ -104,10 +103,10 @@ let number_text : ref json -> str -> string / alloc, fail oom :=
 
 let valid_tag_rows : ref (list json) -> bool :=
   | nil -> true
-  | cons (items row, later) -> valid_tag_values row ∧ valid_tag_rows later
+  | cons (json.items row, later) -> valid_tag_values row ∧ valid_tag_rows later
   | _ -> false
 
 let valid_tag_values : ref (list json) -> bool :=
   | nil -> true
-  | cons (text _, later) -> valid_tag_values later
+  | cons (json.text _, later) -> valid_tag_values later
   | _ -> false
