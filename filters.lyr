@@ -1,0 +1,277 @@
+// NIP-01 filter evaluation and JSON object scanning helpers.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.json, encoding.json.(json, problem),
+  slice, slice.(drop, take),
+  text.rules.substrings.(first, found),
+  vec,
+)
+
+let {pub} filter_limit : str -> u32 / alloc, fail oom, fail problem :=
+  | filters -> max_filter_limit filters 0 (str.len filters) 0
+
+let max_filter_limit : str -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, fail problem :=
+  | filters offset remaining current when remaining = 0 -> current
+  | filters offset remaining current -> (
+    let data := slice.drop offset (str.bytes filters);
+    match event_span data with
+      | none -> current
+      | some (start, end_at) -> match str.from_utf8 (take (end_at - start) (drop start data)) with
+        | err _ -> current
+        | ok source -> match json.member "limit" (json.parse source) with
+          | none -> 4294967295
+          | some (json.whole amount) when 0 ≤ amount ∧ amount < 4294967296 ->
+            max_filter_limit filters (offset + end_at) (remaining - 1) (max_u32 current (u32 amount))
+          | _ -> max_filter_limit filters (offset + end_at) (remaining - 1) current
+  )
+
+let max_u32 : u32 -> u32 -> u32 :=
+  | left right when left < right -> right
+  | left _ -> left
+
+let {pub} event_matches_any_filter : str -> ref json -> u32 -> u32 -> bool / alloc, fail oom, fail problem :=
+  | filters event offset remaining when remaining = 0 -> false
+  | filters event offset remaining -> (
+    let data := slice.drop offset (str.bytes filters);
+    match event_span data with
+      | none -> false
+      | some (start, end_at) -> match str.from_utf8 (
+        take (end_at - start) (drop start data)
+      ) with
+        | err _ -> false
+        | ok source -> match filters_match (json.parse source) event with
+          | true -> true
+          | false -> event_matches_any_filter filters event (offset + end_at) (remaining - 1)
+  )
+
+let filters_match : ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+  | filter event ->
+    prefix_field_matches "ids" "id" filter event
+      ∧ prefix_field_matches "authors" "pubkey" filter event
+      ∧ number_array_field_matches "kinds" "kind" filter event
+      ∧ bound_field_matches "since" "created_at" filter event true
+      ∧ bound_field_matches "until" "created_at" filter event false
+      ∧ tag_letters_match filter event 122
+
+let prefix_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+  | filter_name event_name filter event -> match json.member filter_name filter with
+    | none -> true
+    | some prefixes -> match json.member event_name event with
+      | some (json.text value) -> prefix_array_matches
+        (str.bytes (string.view value))
+        (str.bytes (string.view (json.encode prefixes)))
+        (str.len (string.view value))
+      | _ -> false
+
+let exact_array_matches : bytes -> bytes -> bool :=
+  | value encoded -> quoted_prefix_found value encoded (slice.len value) (slice.len encoded - 1)
+
+let prefix_array_matches : bytes -> bytes -> u32 -> bool :=
+  | value encoded width when width = 0 -> false
+  | value encoded width ->
+    quoted_prefix_found value encoded width (slice.len encoded - 1)
+      ∨ prefix_array_matches value encoded (width - 1)
+
+let quoted_prefix_found : bytes -> bytes -> u32 -> u32 -> bool :=
+  | value encoded width at when at < slice.len encoded -> match at + width + 1 < slice.len encoded with
+    | true -> match encoded[at] with
+      | 34 -> quoted_prefix_found_at value encoded width at
+        ∨ match at with
+          | 0 -> false
+          | _ -> quoted_prefix_found value encoded width (at - 1)
+      | _ -> match at with
+        | 0 -> false
+        | _ -> quoted_prefix_found value encoded width (at - 1)
+    | false -> match at with
+      | 0 -> false
+      | _ -> quoted_prefix_found value encoded width (at - 1)
+  | _ _ _ _ -> false
+
+let quoted_prefix_found_at : bytes -> bytes -> u32 -> u32 -> bool :=
+  | value encoded width at when at + width + 1 < slice.len encoded ->
+    decide_bool (encoded[at + width + 1] = 34)
+      ∧ bytes_equal_at value encoded 0 (at + 1) width
+  | _ _ _ _ -> false
+
+let bytes_equal_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | left right a b left_count when left_count = 0 -> true
+  | left right a b left_count when a < slice.len left ∧ b < slice.len right ->
+    decide_bool (left[a] = right[b]) ∧ bytes_equal_at left right (a + 1) (b + 1) (left_count - 1)
+  | _ _ _ _ _ -> false
+
+let number_array_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+  | filter_name event_name filter event -> match json.member filter_name filter with
+    | none -> true
+    | some values -> match json.member event_name event with
+      | some (json.whole number) -> number_token_found
+        (str.bytes (string.view (json.encode (json.whole number))))
+        (str.bytes (string.view (json.encode values)))
+      | _ -> false
+
+let number_token_found : bytes -> bytes -> bool :=
+  | wanted encoded when slice.len wanted ≤ slice.len encoded ->
+    number_token_scan wanted encoded (slice.len encoded - slice.len wanted)
+  | _ _ -> false
+
+let number_token_scan : bytes -> bytes -> u32 -> bool :=
+  | wanted encoded at when at = 0 -> number_token_matches wanted encoded at
+  | wanted encoded at -> number_token_matches wanted encoded at
+      ∨ number_token_scan wanted encoded (at - 1)
+
+let number_token_matches : bytes -> bytes -> u32 -> bool :=
+  | wanted encoded at ->
+    bytes_equal_at wanted encoded 0 at (slice.len wanted)
+      ∧ number_before_ok encoded at
+      ∧ number_after_ok encoded (at + slice.len wanted)
+
+let number_before_ok : bytes -> u32 -> bool :=
+  | data 0 -> true
+  | data at when at < slice.len data -> match data[at - 1] with
+    | 91 -> true
+    | 44 -> true
+    | 32 -> true
+    | 9  -> true
+    | 10 -> true
+    | 13 -> true
+    | _  -> false
+  | _ _ -> false
+
+let number_after_ok : bytes -> u32 -> bool :=
+  | data at when at < slice.len data -> match data[at] with
+    | 93 -> true
+    | 44 -> true
+    | 32 -> true
+    | 9  -> true
+    | 10 -> true
+    | 13 -> true
+    | _  -> false
+  | _ _ -> false
+
+let tag_letters_match : ref json -> ref json -> u32 -> bool / alloc, fail oom, fail problem :=
+  | filter event code when code < 65 -> true
+  | filter event code -> match ascii_letter code with
+    | false -> tag_letters_match filter event (code - 1)
+    | true -> match tag_letter_match filter event (u8 code) with
+      | true -> tag_letters_match filter event (code - 1)
+      | false -> false
+
+let ascii_letter : u32 -> bool :=
+  | code -> (65 ≤ code ∧ code ≤ 90) ∨ (97 ≤ code ∧ code ≤ 122)
+
+let tag_letter_match : ref json -> ref json -> u8 -> bool / alloc, fail oom, fail problem :=
+  | filter event letter -> (
+    let room := arena 2;
+    let key := mut (vec.empty_in room ());
+    let name := mut (vec.empty_in room ());
+    let _ := vec.push (u8 35) key;
+    let _ := vec.push letter key;
+    let _ := vec.push letter name;
+    match (str.from_utf8 (vec.view key), str.from_utf8 (vec.view name)) with
+      | (ok key_text, ok name_text) -> tag_field_matches key_text name_text filter event
+      | _ -> false
+  )
+
+let tag_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+  | filter_name tag_name filter event -> match json.member filter_name filter with
+    | none -> true
+    | some choices -> match json.member "tags" event with
+      | none -> false
+      | some tags -> tag_values_match
+        (str.bytes (string.view (json.encode choices)))
+        (str.bytes (string.view (json.encode tags)))
+        (str.bytes tag_name)
+
+let tag_values_match : bytes -> bytes -> bytes -> bool :=
+  | choices tags key -> match slice.len choices with
+    | 0 -> false
+    | width -> tag_choices_scan choices tags key (width - 1)
+
+let tag_choices_scan : bytes -> bytes -> bytes -> u32 -> bool :=
+  | choices tags key at when at < slice.len choices ∧ byte_is choices at 34 -> match quote_after choices (at + 1) (slice.len choices - at - 1) false with
+    | none -> false
+    | some end_at ->
+      tag_value_occurs tags key (slice.take (end_at - at - 1) (slice.drop (at + 1) choices)) (slice.len tags - 1)
+        ∨ match at with
+          | 0 -> false
+          | _ -> tag_choices_scan choices tags key (at - 1)
+  | choices tags key at when at = 0 -> false
+  | choices tags key at -> tag_choices_scan choices tags key (at - 1)
+
+let quote_after : bytes -> u32 -> u32 -> bool -> option u32 :=
+  | data _ left _ when left = 0 -> none
+  | data at left true when at < slice.len data -> quote_after data (at + 1) (left - 1) false
+  | data at left false when at < slice.len data ∧ byte_is data at 92 -> quote_after data (at + 1) (left - 1) true
+  | data at left false when at < slice.len data ∧ byte_is data at 34 -> some at
+  | data at left false when at < slice.len data -> quote_after data (at + 1) (left - 1) false
+  | _ _ _ _ -> none
+
+let tag_value_occurs : bytes -> bytes -> bytes -> u32 -> bool :=
+  | tags key value at when at < slice.len tags ->
+    (byte_is tags at 34 ∧ tag_pair_at tags key value at)
+      ∨ match at with
+        | 0 -> false
+        | _ -> tag_value_occurs tags key value (at - 1)
+  | _ _ _ _ -> false
+
+let tag_pair_at : bytes -> bytes -> bytes -> u32 -> bool :=
+  | tags key value at ->
+    byte_is tags at 34
+      ∧ bytes_equal_at key tags 0 (at + 1) (slice.len key)
+      ∧ byte_is tags (at + slice.len key + 1) 34
+      ∧ byte_is tags (at + slice.len key + 2) 44
+      ∧ byte_is tags (at + slice.len key + 3) 34
+      ∧ bytes_equal_at value tags 0 (at + slice.len key + 4) (slice.len value)
+      ∧ byte_is tags (at + slice.len key + slice.len value + 4) 34
+
+let byte_is : bytes -> u32 -> u8 -> bool :=
+  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
+  | _ _ _ -> false
+
+let bound_field_matches : str -> str -> ref json -> ref json -> bool -> bool :=
+  | filter_name event_name filter event lower -> match (
+    json.member filter_name filter,
+    json.member event_name event
+  ) with
+    | (none, _) -> true
+    | (some (json.whole bound), some (json.whole value)) when lower -> bound ≤ value
+    | (some (json.whole bound), some (json.whole value)) -> value ≤ bound
+    | _ -> false
+
+let {pub} event_span : bytes -> option (u32, u32) :=
+  | data -> match first (str.bytes "{") data with
+    | found start -> (
+      let after_open := slice.drop (start + 1) data;
+      match json_object_end after_open 0 (slice.len after_open) 1 false false with
+        | none        -> none
+        | some end_at -> some (start, start + 1 + end_at)
+    )
+    | _           -> none
+
+let json_object_end : bytes -> u32 -> u32 -> u32 -> bool -> bool -> option u32 :=
+  | data at left depth _ _ when left = 0 -> none
+  | data at left depth quoted true when at < slice.len data ->
+    json_object_end data (at + 1) (left - 1) depth quoted false
+  | data at left depth true false when at < slice.len data ∧ data[at] = 92     ->
+    json_object_end data (at + 1) (left - 1) depth true true
+  | data at left depth quoted escaped when at < slice.len data ∧ data[at] = 34 ->
+    json_object_end data (at + 1) (left - 1) depth (decide_bool (quoted = false)) false
+  | data at left depth false false
+    when at < slice.len data ∧ (data[at] = 123 ∨ data[at] = 91) ->
+      json_object_end data (at + 1) (left - 1) (depth + 1) false false
+  | data at left depth false false
+    when at < slice.len data ∧ (data[at] = 125 ∨ data[at] = 93) -> match depth with
+      | 1 -> some (at + 1)
+      | _ -> json_object_end data (at + 1) (left - 1) (depth - 1) false false
+  | data at left depth quoted escaped when at < slice.len data ->
+    json_object_end data (at + 1) (left - 1) depth quoted escaped
+  | _ _ _ _ _ _ -> none

@@ -6,6 +6,8 @@ let protocol      := lib (name := "protocol", deps := [crypto])
 
 let storage       := lib (name := "storage")
 
-let relay         := binary (name := "relay", source := "relay.lyr", deps := [protocol, storage])
+let filters       := lib (name := "filters")
 
-let {pub} project := package (targets := [crypto, protocol, storage, relay], dialect := full)
+let relay         := binary (name := "relay", source := "relay.lyr", deps := [protocol, storage, filters])
+
+let {pub} project := package (targets := [crypto, protocol, storage, filters, relay], dialect := full)

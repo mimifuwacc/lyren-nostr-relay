@@ -2,6 +2,13 @@
 
 A Nostr relay implementation in Lyren.
 
+## Source layout
+
+`relay.lyr` owns the listener, HTTP and WebSocket flow. `protocol.lyr` validates
+and verifies events, `filters.lyr` evaluates NIP-01 filters, and `storage.lyr`
+handles the append-only event log. The package graph is declared in
+`.config.lyr`.
+
 ## Build and run
 
 Install the Lyren toolchain and check the relay source:
