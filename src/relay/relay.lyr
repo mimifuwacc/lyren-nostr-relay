@@ -31,18 +31,23 @@ let env.std.(
 
 let subscription := (id : string, filters : string)
 
-let save_event : str -> result () io_error / async, process, alloc, fail oom :=
-  | raw -> (
+let save_event : str -> bytes -> result bool io_error / async, process, alloc, fail oom :=
+  | raw id -> (
     let record := "${raw}\n";
     let command :=
       tool "sh"
         |> with_argument "-c"
-        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'cat >> .data/relay-events.jsonl'"
+        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'if grep -Eq '\''\"id\"[[:space:]]*:[[:space:]]*\"'\''\"$1\"'\''\"'\'' .data/relay-events.jsonl 2>/dev/null; then printf duplicate; else cat >> .data/relay-events.jsonl && printf stored; fi' relay ${string.view (event_id_text id)}"
         |> with_input record;
     match process.output command with
       | err cause -> err cause
-      | ok _      -> ok ()
+      | ok done   -> ok (decide_bool (done.text = "stored"))
   )
+
+let event_id_text : bytes -> string / alloc, fail oom :=
+  | id -> match str.from_utf8 id with
+    | err _ -> string.copy ""
+    | ok text -> string.copy text
 
 let load_events : () -> result string io_error / async, process, alloc, fail oom :=
   | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
@@ -362,9 +367,10 @@ let handle_stored_events :
 let persist_event :
   ref tcp.stream -> mut (vec subscription) -> str -> bytes ->
     result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
-  | peer subscriptions raw id -> match save_event raw with
+  | peer subscriptions raw id -> match save_event raw id with
     | err _ -> send_ok peer id false "error: event storage failed"
-    | ok _  -> match send_ok peer id true "" with
+    | ok false -> send_ok peer id true ""
+    | ok true  -> match send_ok peer id true "" with
       | err e -> err e
       | ok _ -> broadcast_live_event peer subscriptions raw
 
