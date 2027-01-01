@@ -33,6 +33,9 @@ let env.std.(
 )
 
 let subscription := (id : string, filters : string)
+let relay_context := (publisher : line, workers : u32)
+let worker_input := (publisher : line, listener : ref tcp.listener)
+let answer_context := (publisher : line, header_room : u32)
 let websocket_message := (opcode : u8, fin : bool, payload : string)
 let websocket_action := (continue_reading : bool, graceful_close : bool)
 
@@ -66,39 +69,54 @@ let main :=
       let publisher_id := match publisher with
         | held endpoint -> endpoint;
       let shared_publisher := held publisher_id;
+      let context := relay_context (publisher := shared_publisher, workers := 4);
       with scope 5
         let broker := spawn (future (run broker_inbox))
-        let server := tcp.listen "127.0.0.1" 8080 (serve shared_publisher)
+        let server := tcp.listen "127.0.0.1" 8080 (serve context)
         let _ := broker.await
         server
     )
 
 let serve :
-  line -> ref tcp.listener -> u32 / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher at -> (
-    with scope 4
-      let a := spawn (future (worker publisher at))
-      let b := spawn (future (worker publisher at))
-      let c := spawn (future (worker publisher at))
-      let d := spawn (future (worker publisher at))
+  relay_context -> ref tcp.listener -> u32 / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | context at -> match context with
+    | relay_context (publisher := publisher, workers := workers) -> (
+    let a_input := worker_input (publisher := publisher, listener := at);
+    let b_input := worker_input (publisher := publisher, listener := at);
+    let c_input := worker_input (publisher := publisher, listener := at);
+    let d_input := worker_input (publisher := publisher, listener := at);
+    with scope workers
+      let a := spawn (future (worker a_input))
+      let b := spawn (future (worker b_input))
+      let c := spawn (future (worker c_input))
+      let d := spawn (future (worker d_input))
       let _ := a.await
       let _ := b.await
       let _ := c.await
       let _ := d.await
       0
-  )
+    )
 
 let worker :
+  worker_input -> () / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | input -> match input with
+    | worker_input (publisher := publisher, listener := at) -> worker_loop publisher at
+
+let worker_loop :
   line -> ref tcp.listener -> () / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher at -> match tcp.accept at (answer publisher) with
-    | ok _  -> worker publisher at
-    | err _ -> ()
+  | publisher at -> (
+    let context := answer_context (publisher := publisher, header_room := 8192);
+    match tcp.accept at (answer context) with
+      | ok _  -> worker_loop publisher at
+      | err _ -> ()
+  )
 
 let answer :
-  line -> ref tcp.stream ->
+  answer_context -> ref tcp.stream ->
     u32 / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer -> (
-    let room    := arena 8192;
+  | context peer -> match context with
+    | answer_context (publisher := publisher, header_room := header_room) -> (
+    let room    := arena header_room;
     let request := mut (vec.empty_in room ());
     match read_headers peer request with
       | 0 -> 0
@@ -110,7 +128,7 @@ let answer :
         | ok text -> match route publisher peer text with
           | err _ -> 0
           | ok _  -> 0
-  )
+    )
 
 let read_headers :
   ref tcp.stream -> mut (vec u8) -> u32 / async, net, state, alloc, fail oom, diverge :=
