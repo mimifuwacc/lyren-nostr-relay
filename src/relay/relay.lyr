@@ -2,6 +2,7 @@
 let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
 let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events, raw_events)
 let env.package.src.nostr.filters.(event_span, filter_limit, filters_are_valid, raw_event_matches_any_filter)
+let env.package.src.relay.commands.(command_name)
 
 let env.core.(
   array.(slice, vec),
@@ -294,15 +295,13 @@ let handle_command :
   ref tcp.stream -> provider -> mut (vec subscription) -> str ->
     result (
     ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer room subscriptions payload -> match first (str.bytes "[\"EVENT\",") (str.bytes payload) with
-    | found 0 -> handle_event peer room subscriptions payload
-    | _ -> match first (str.bytes "[\"REQ\",") (str.bytes payload) with
-      | found 0 -> handle_request peer subscriptions payload
-      | _ -> match first (str.bytes "[\"CLOSE\",") (str.bytes payload) with
-        | found 0 -> match close_parts payload with
-          | some id -> (remove_subscription subscriptions (string.view id); ok ())
-          | none -> send_notice peer "malformed CLOSE command"
-        | _       -> send_notice peer "unsupported NIP-01 command"
+  | peer room subscriptions payload -> match command_name payload with
+    | some name when string.view name = "EVENT" -> handle_event peer room subscriptions payload
+    | some name when string.view name = "REQ" -> handle_request peer subscriptions payload
+    | some name when string.view name = "CLOSE" -> match close_parts payload with
+      | some id -> (remove_subscription subscriptions (string.view id); ok ())
+      | none -> send_notice peer "malformed CLOSE command"
+    | _ -> send_notice peer "unsupported NIP-01 command"
 
 let handle_event :
   ref tcp.stream -> provider -> mut (vec subscription) -> str ->

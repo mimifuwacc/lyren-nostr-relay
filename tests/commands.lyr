@@ -1,0 +1,26 @@
+// WebSocket command names are read as JSON, including legal whitespace.
+let env.package.src.relay.commands.(command_name)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), option.(none, option, some), text.(str, string))
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "recognizes EVENT after leading whitespace"
+      expect "${is_command "  [ \"EVENT\", {} ]" "EVENT"}" "true"
+    with it "recognizes REQ with whitespace before its name"
+      expect "${is_command "[  \"REQ\", \"sub\", {} ]" "REQ"}" "true"
+    with it "recognizes CLOSE with whitespace before its name"
+      expect "${is_command "[\"CLOSE\", \"sub\"]" "CLOSE"}" "true"
+    with it "rejects malformed command JSON"
+      expect "${missing (command_name "[\"REQ\"")}" "true"
+    with it "rejects a command without a string name"
+      expect "${missing (command_name "[1, {}]")}" "true"
+
+let missing : option a -> bool :=
+  | none -> true
+  | _ -> false
+
+let is_command : str -> str -> bool / alloc, fail oom :=
+  | payload wanted -> match command_name payload with
+    | some name -> decide_bool (string.view name = wanted)
+    | _ -> false

@@ -5,9 +5,11 @@ A Nostr relay implemented in Lyren.
 ## Source layout
 
 - `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and process-backed file I/O.
+- `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
 - `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
+- `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
 - `.config.lyr` declares the package graph.
 
 ## Build and run
