@@ -4,10 +4,10 @@ A Nostr relay implementation in Lyren.
 
 ## Source layout
 
-`relay.lyr` owns the listener, HTTP and WebSocket flow. `protocol.lyr` validates
-and verifies events, `filters.lyr` evaluates NIP-01 filters, and `storage.lyr`
-handles the append-only event log. The package graph is declared in
-`.config.lyr`.
+`relay.lyr` owns the listener, HTTP and WebSocket flow. `protocol.lyr` parses
+and validates events, `crypto.lyr` handles hashes and BIP-340 checks,
+`filters.lyr` evaluates NIP-01 filters, and `storage.lyr` handles the
+append-only event log. The package graph is declared in `.config.lyr`.
 
 ## Build and run
 
@@ -50,8 +50,8 @@ being appended again. Rejected events with a readable event ID receive an
 `REQ` accepts one or more filter objects. It supports `ids`, `authors`,
 `kinds`, `since`, `until`, every single-letter tag filter (`#a` through `#z`
 and uppercase letters), and `limit`. `ids` and `authors` values may be
-prefixes. Fields within each filter use AND
-semantics, array values use OR semantics, and multiple filter objects use OR
+prefixes. Fields within each filter use AND semantics, array values use OR
+semantics, and multiple filter objects use OR
 semantics. Results are ordered newest first, with event ID as the tie-breaker.
 Replaceable events are reduced to the latest event per replacement key, and
 ephemeral events are acknowledged without being persisted. Matching persisted
