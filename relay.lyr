@@ -397,16 +397,26 @@ let send_event_lines :
         | true  -> send_event_line peer subscription text
 
 let filter_limit : str -> u32 / alloc, fail oom, fail problem :=
-  | filters -> match event_span (str.bytes filters) with
-    | none -> 0
-    | some (start, end_at) -> match str.from_utf8 (
-      take (end_at - start) (drop start (str.bytes filters))
-    ) with
-      | err _ -> 0
-      | ok source -> match json.member "limit" (json.parse source) with
-        | some (json.whole amount) when 0 ≤ amount ∧ amount < 4294967296 -> u32 amount
-        | none -> 4294967295
-        | _ -> 0
+  | filters -> max_filter_limit filters 0 (str.len filters) 0
+
+let max_filter_limit : str -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, fail problem :=
+  | filters offset remaining current when remaining = 0 -> current
+  | filters offset remaining current -> (
+    let data := slice.drop offset (str.bytes filters);
+    match event_span data with
+      | none -> current
+      | some (start, end_at) -> match str.from_utf8 (take (end_at - start) (drop start data)) with
+        | err _ -> current
+        | ok source -> match json.member "limit" (json.parse source) with
+          | none -> 4294967295
+          | some (json.whole amount) when 0 ≤ amount ∧ amount < 4294967296 ->
+            max_filter_limit filters (offset + end_at) (remaining - 1) (max_u32 current (u32 amount))
+          | _ -> max_filter_limit filters (offset + end_at) (remaining - 1) current
+  )
+
+let max_u32 : u32 -> u32 -> u32 :=
+  | left right when left < right -> right
+  | left _ -> left
 
 let event_matches_any_filter : str -> ref json -> u32 -> u32 -> bool / alloc, fail oom, fail problem :=
   | filters event offset remaining when remaining = 0 -> false
