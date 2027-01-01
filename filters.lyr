@@ -54,6 +54,9 @@ let {pub} event_matches_any_filter : str -> ref json -> u32 -> u32 -> bool / all
           | false -> event_matches_any_filter filters event (offset + end_at) (remaining - 1)
   )
 
+let {pub} raw_event_matches_any_filter : str -> str -> bool / alloc, fail oom, fail problem :=
+  | filters raw -> event_matches_any_filter filters (json.parse raw) 0 (str.len filters)
+
 let filters_match : ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter event ->
     prefix_field_matches "ids" "id" filter event

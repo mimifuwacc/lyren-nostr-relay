@@ -1,7 +1,7 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
-let env.package.protocol.(checked_event, event, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
+let env.package.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
 let env.package.storage.(load_events, save_event)
-let env.package.filters.(event_matches_any_filter, event_span, filter_limit)
+let env.package.filters.(event_span, filter_limit, raw_event_matches_any_filter)
 
 let env.core.(
   array.(slice, vec),
@@ -349,11 +349,7 @@ let persist_event :
 
 let validate_event :
   provider -> str -> bool / alloc, async, process, fail oom, fail problem, fail zero_divisor, diverge :=
-  | room raw -> event_result_present (with (alloc room) (checked_event raw))
-
-let event_result_present : option event -> bool :=
-  | none -> false
-  | some _ -> true
+  | room raw -> event_is_valid room raw
 
 let byte_is : bytes -> u32 -> u8 -> bool :=
   | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
@@ -627,14 +623,30 @@ let send_stored_events :
     | true -> send_one_stored_event peer subscription filters stored later remaining
 
 let stored_matches_filter : str -> ref stored_event -> bool / alloc, fail oom, fail problem :=
-  | filters stored -> match event_matches_any_filter filters (json.parse (string.view stored.raw)) 0 (str.len filters) with
-    | true -> true
-    | false -> false
+  | filters stored -> (
+    let raw := string.view stored.raw;
+    raw_event_matches_any_filter filters raw
+  )
 
 let send_one_stored_event :
   ref tcp.stream -> ref string -> str -> stored_event -> list stored_event -> u32 ->
     result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
-  | peer subscription filters stored later remaining -> match send_event_line peer subscription (string.view stored.raw) with
+  | peer subscription filters stored later remaining -> (
+    let raw := string.view stored.raw;
+    send_one_stored_raw peer subscription filters raw later remaining
+  )
+
+let send_one_stored_raw :
+  ref tcp.stream -> ref string -> str -> str -> list stored_event -> u32 ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | peer subscription filters raw later remaining -> continue_stored_send
+    (send_event_line peer subscription raw)
+    peer subscription filters later remaining
+
+let continue_stored_send :
+  result () io_error -> ref tcp.stream -> ref string -> str -> list stored_event -> u32 ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | sent peer subscription filters later remaining -> match sent with
     | err e -> err e
     | ok _  -> send_stored_events peer subscription filters later (remaining - 1)
 

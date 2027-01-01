@@ -6,7 +6,7 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail),
   failure.(oom, zero_divisor),
-  mem.(alloc, ref),
+  mem.(alloc, provider, ref),
   num.(i64, u8, u32),
   option.(none, option, some),
   result.(err, ok),
@@ -42,6 +42,11 @@ let {pub} checked_event :
     let value := json.parse source;
     read_event value source
   )
+
+let {pub} event_is_valid : provider -> str -> bool / alloc, async, process, fail oom, fail problem, fail zero_divisor, diverge :=
+  | room source -> match with (alloc room) (checked_event source) with
+    | some _ -> true
+    | none -> false
 
 let read_event :
   ref json -> str ->
