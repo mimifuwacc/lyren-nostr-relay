@@ -1,5 +1,5 @@
 // NIP-01 REQ commands require one or more filter objects.
-let env.package.src.nostr.filters.(filters_are_valid)
+let env.package.src.nostr.filters.(filters_are_valid, raw_event_matches_any_filter)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -10,3 +10,31 @@ let main :=
       expect "${filters_are_valid "[]"}" "false"
     with it "rejects non-object filters"
       expect "${filters_are_valid "[1]"}" "false"
+    with it "matches id prefixes"
+      expect "${raw_event_matches_any_filter "[{\"ids\":[\"abc\"]}]" "{\"id\":\"abcdef\"}"}" "true"
+    with it "does not match a different id prefix"
+      expect "${raw_event_matches_any_filter "[{\"ids\":[\"abd\"]}]" "{\"id\":\"abcdef\"}"}" "false"
+    with it "requires fields in one filter to all match"
+      expect "${raw_event_matches_any_filter "[{\"authors\":[\"abc\"],\"kinds\":[2]}]" "{\"pubkey\":\"abcdef\",\"kind\":1}"}" "false"
+    with it "accepts any matching filter in a filter list"
+      expect "${raw_event_matches_any_filter "[{\"kinds\":[2]},{\"kinds\":[1]}]" "{\"kind\":1}"}" "true"
+    with it "matches inclusive timestamp bounds"
+      expect "${raw_event_matches_any_filter "[{\"since\":100,\"until\":100}]" "{\"created_at\":100}"}" "true"
+    with it "rejects an event before since"
+      expect "${raw_event_matches_any_filter "[{\"since\":101}]" "{\"created_at\":100}"}" "false"
+    with it "rejects an event after until"
+      expect "${raw_event_matches_any_filter "[{\"until\":99}]" "{\"created_at\":100}"}" "false"
+    with it "matches one requested kind"
+      expect "${raw_event_matches_any_filter "[{\"kinds\":[1,3]}]" "{\"kind\":3}"}" "true"
+    with it "does not match a numeric prefix as a kind"
+      expect "${raw_event_matches_any_filter "[{\"kinds\":[1]}]" "{\"kind\":10}"}" "false"
+    with it "matches a tag value only in the requested tag"
+      expect "${raw_event_matches_any_filter "[{\"#t\":[\"x\"]}]" "{\"tags\":[[\"t\",\"x\"]]}"}" "true"
+    with it "matches a requested tag value in any matching tag"
+      expect "${raw_event_matches_any_filter "[{\"#t\":[\"y\"]}]" "{\"tags\":[[\"t\",\"x\"],[\"t\",\"y\"]]}"}" "true"
+    with it "does not match a tag value by substring"
+      expect "${raw_event_matches_any_filter "[{\"#t\":[\"x\"]}]" "{\"tags\":[[\"t\",\"xyz\"]]}"}" "false"
+    with it "does not match a tag value from another tag"
+      expect "${raw_event_matches_any_filter "[{\"#t\":[\"x\"]}]" "{\"tags\":[[\"e\",\"x\"]]}"}" "false"
+    with it "rejects tag-letter mismatch"
+      expect "${raw_event_matches_any_filter "[{\"#e\":[\"x\"]}]" "{\"tags\":[[\"t\",\"x\"]]}"}" "false"

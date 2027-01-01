@@ -186,9 +186,9 @@ let tag_letters_match : ref json -> ref json -> u32 -> bool / alloc, fail oom, f
 let ascii_letter : u32 -> bool :=
   | code -> (65 ≤ code ∧ code ≤ 90) ∨ (97 ≤ code ∧ code ≤ 122)
 
-let tag_letter_match : ref json -> ref json -> u8 -> bool / alloc, fail oom, fail problem :=
+let tag_letter_match : ref json -> ref json -> u8 -> bool / alloc :=
   | filter event letter -> (
-    let room := arena 2;
+    let room := arena 64;
     let key := mut (vec.empty_in room ());
     let name := mut (vec.empty_in room ());
     let _ := vec.push (u8 35) key;
@@ -199,61 +199,24 @@ let tag_letter_match : ref json -> ref json -> u8 -> bool / alloc, fail oom, fai
       | _ -> false
   )
 
-let tag_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+let tag_field_matches : str -> str -> ref json -> ref json -> bool :=
   | filter_name tag_name filter event -> match json.member filter_name filter with
     | none -> true
-    | some choices -> match json.member "tags" event with
-      | none -> false
-      | some tags -> tag_values_match
-        (str.bytes (string.view (json.encode choices)))
-        (str.bytes (string.view (json.encode tags)))
-        (str.bytes tag_name)
+    | some (json.items choices) -> match json.member "tags" event with
+      | some (json.items tags) -> tag_values_match choices tags tag_name
+      | _ -> false
+    | _ -> false
 
-let tag_values_match : bytes -> bytes -> bytes -> bool :=
-  | choices tags key -> match slice.len choices with
-    | 0 -> false
-    | width -> tag_choices_scan choices tags key (width - 1)
-
-let tag_choices_scan : bytes -> bytes -> bytes -> u32 -> bool :=
-  | choices tags key at when at < slice.len choices ∧ byte_is choices at 34 -> match quote_after choices (at + 1) (slice.len choices - at - 1) false with
-    | none -> false
-    | some end_at ->
-      tag_value_occurs tags key (slice.take (end_at - at - 1) (slice.drop (at + 1) choices)) (slice.len tags - 1)
-        ∨ match at with
-          | 0 -> false
-          | _ -> tag_choices_scan choices tags key (at - 1)
-  | choices tags key at when at = 0 -> false
-  | choices tags key at -> tag_choices_scan choices tags key (at - 1)
-
-let quote_after : bytes -> u32 -> u32 -> bool -> option u32 :=
-  | data _ left _ when left = 0 -> none
-  | data at left true when at < slice.len data -> quote_after data (at + 1) (left - 1) false
-  | data at left false when at < slice.len data ∧ byte_is data at 92 -> quote_after data (at + 1) (left - 1) true
-  | data at left false when at < slice.len data ∧ byte_is data at 34 -> some at
-  | data at left false when at < slice.len data -> quote_after data (at + 1) (left - 1) false
-  | _ _ _ _ -> none
-
-let tag_value_occurs : bytes -> bytes -> bytes -> u32 -> bool :=
-  | tags key value at when at < slice.len tags ->
-    (byte_is tags at 34 ∧ tag_pair_at tags key value at)
-      ∨ match at with
-        | 0 -> false
-        | _ -> tag_value_occurs tags key value (at - 1)
-  | _ _ _ _ -> false
-
-let tag_pair_at : bytes -> bytes -> bytes -> u32 -> bool :=
-  | tags key value at ->
-    byte_is tags at 34
-      ∧ bytes_equal_at key tags 0 (at + 1) (slice.len key)
-      ∧ byte_is tags (at + slice.len key + 1) 34
-      ∧ byte_is tags (at + slice.len key + 2) 44
-      ∧ byte_is tags (at + slice.len key + 3) 34
-      ∧ bytes_equal_at value tags 0 (at + slice.len key + 4) (slice.len value)
-      ∧ byte_is tags (at + slice.len key + slice.len value + 4) 34
-
-let byte_is : bytes -> u32 -> u8 -> bool :=
-  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
+let tag_values_match : ref (list json) -> ref (list json) -> str -> bool :=
+  | choices (cons (json.items (cons (json.text name, cons (json.text value, _))), later)) key ->
+    (decide_bool (string.view name = key) ∧ tag_choice_matches choices (string.view value))
+      ∨ tag_values_match choices later key
+  | choices (cons (_, later)) key -> tag_values_match choices later key
   | _ _ _ -> false
+
+let tag_choice_matches : ref (list json) -> str -> bool :=
+  | (cons (json.text choice, later)) value -> decide_bool (string.view choice = value) ∨ tag_choice_matches later value
+  | _ _ -> false
 
 let bound_field_matches : str -> str -> ref json -> ref json -> bool -> bool :=
   | filter_name event_name filter event lower -> match (
