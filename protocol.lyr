@@ -1,5 +1,5 @@
 // NIP-01 event parsing, canonicalization, and cryptographic validation.
-let env.package.crypto.(verify_event)
+let env.package.crypto.(sha1_base64, verify_event)
 
 let env.core.(
   bool.(bool, decide_bool, false, true),
@@ -12,11 +12,9 @@ let env.core.(
   task.(async),
   text.(str, string),
 )
-let env.std.(
-  encoding.json,
-  encoding.json.(json, problem),
-  list.(cons, list, nil),
-)
+let env.std.(encoding.json, encoding.json.(json, problem), list.(cons, list, nil))
+
+let {pub} websocket_accept_digest := sha1_base64
 
 let {pub} event := (
   id         : string,
@@ -30,83 +28,99 @@ let {pub} event := (
 )
 
 let {pub} checked_event :
-  string -> option event / alloc, async, process, diverge, fail oom, fail problem, fail zero_divisor :=
+  string ->
+    option event
+      / alloc, async, process, diverge, fail oom, fail problem, fail zero_divisor :=
   | source -> (
     let value := json.parse (string.view source);
     read_event value source
   )
 
-let read_event : ref json -> string -> option event /
-  alloc, fail oom, async, process, diverge, fail zero_divisor :=
-  | value source -> match (
-    text_field value "id",
-    text_field value "pubkey",
-    number_field value "created_at",
-    number_field value "kind",
-    json.member "tags" value,
-    text_field value "content",
-    text_field value "sig",
-  ) with
-    | (some id, some pubkey, some created_at, some kind,
-       some tags_json, some content, some signature) -> match tags_json with
-       | json.items tags
-      when decide_bool (
-        str.len (string.view id) = 64
-        ∧ str.len (string.view pubkey) = 64
-        ∧ str.len (string.view signature) = 128
-        ∧ 0 ≤ created_at
-        ∧ 0 ≤ kind
-        ∧ valid_tag_rows tags = true
-      ) -> (
-          let tags_text := json.encode tags_json;
-          let pubkey_json := quoted_field value "pubkey";
-          let created_json := number_text value "created_at";
-          let kind_json := number_text value "kind";
-          let content_json := quoted_field value "content";
-          let canonical := "[0,${pubkey_json},${created_json},${kind_json},${tags_text},${content_json}]";
-          match verify_event (string.view pubkey) (string.view id)
-              (string.view signature) canonical with
-            | true -> some (event (
-              id         := id,
-              pubkey     := pubkey,
-              created_at := created_at,
-              kind       := kind,
-              tags       := tags_text,
-              content    := content,
-              sig        := signature,
-              raw        := source,
-            ))
-            | false -> none
-        )
-       | _ -> none
-    | _ -> none
+let read_event :
+  ref json -> string ->
+    option event / alloc, fail oom, async, process, diverge, fail zero_divisor :=
+  | value source ->
+    match (
+      text_field value "id",
+      text_field value "pubkey",
+      number_field value "created_at",
+      number_field value "kind",
+      json.member "tags" value,
+      text_field value "content",
+      text_field value "sig",
+    ) with
+      | (
+        some id,
+        some pubkey,
+        some created_at,
+        some kind,
+        some tags_json,
+        some content,
+        some signature
+      ) -> match tags_json with
+        | json.items tags
+          when decide_bool (
+            str.len (string.view id) = 64
+              ∧ str.len (string.view pubkey) = 64
+              ∧ str.len (string.view signature) = 128
+              ∧ 0 ≤ created_at
+              ∧ 0 ≤ kind
+              ∧ valid_tag_rows tags = true
+          ) -> (
+            let tags_text    := json.encode tags_json;
+            let pubkey_json  := quoted_field value "pubkey";
+            let created_json := number_text value "created_at";
+            let kind_json    := number_text value "kind";
+            let content_json := quoted_field value "content";
+            let canonical    :=
+              "[0,${pubkey_json},${created_json},${kind_json},${tags_text},${content_json}]";
+            match verify_event (string.view pubkey) (string.view id) (
+              string.view signature
+            ) canonical with
+              | true  ->
+                some (
+                  event (
+                    id         := id,
+                    pubkey     := pubkey,
+                    created_at := created_at,
+                    kind       := kind,
+                    tags       := tags_text,
+                    content    := content,
+                    sig        := signature,
+                    raw        := source,
+                  )
+                )
+              | false -> none
+          )
+        | _ -> none
+      | _ -> none
 
 let text_field : ref json -> str -> option string / alloc, fail oom :=
   | value name -> match json.member name value with
     | some (json.text field) -> some "${field}"
-    | _                 -> none
+    | _                      -> none
 
 let number_field : ref json -> str -> option i64 :=
   | value name -> match json.member name value with
     | some (json.whole number) -> some number
-    | _                   -> none
+    | _                        -> none
 
 let quoted_field : ref json -> str -> string / alloc, fail oom :=
   | value name -> match json.member name value with
     | some field -> json.encode field
-    | _           -> "null"
+    | _          -> "null"
 
 let number_text : ref json -> str -> string / alloc, fail oom :=
   | value name -> match json.member name value with
     | some field -> json.encode field
-    | _           -> "0"
+    | _          -> "0"
 
 let valid_tag_rows : ref (list json) -> bool :=
   | nil -> true
   | cons (json.items row, later) -> valid_tag_values row ∧ valid_tag_rows later
-  | _ -> false
+  | _                            -> false
 
 let valid_tag_values : ref (list json) -> bool :=
   | nil -> true
   | cons (json.text _, later) -> valid_tag_values later
-  | _ -> false
+  | _                         -> false
