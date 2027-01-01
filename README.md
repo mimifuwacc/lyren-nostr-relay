@@ -5,7 +5,7 @@ A Nostr relay implementation in Lyren.
 ## Source layout
 
 `relay.lyr` owns the listener, HTTP and WebSocket flow. `protocol.lyr` parses
-and validates events, `crypto.lyr` handles hashes and BIP-340 checks,
+and validates events, `crypto.lyr` handles hashes and dispatches BIP-340 checks,
 `filters.lyr` evaluates NIP-01 filters, and `storage.lyr` handles the
 append-only event log. The package graph is declared in `.config.lyr`.
 The `subscriptions.lyr` module filters stored events and writes WebSocket
@@ -15,7 +15,8 @@ subscription frames.
 
 Enter the pinned Nix development environment with `nix develop`, or install
 direnv and run `direnv allow` once to activate it when entering the directory.
-The shell provides Lyren, OpenSSL, and `xxd`.
+The shell provides Lyren, OpenSSL, `xxd`, and a small
+`nostr-crypto-verify` helper built against libsecp256k1.
 
 Check the relay source:
 
@@ -30,12 +31,13 @@ lyr build //package:relay
 lyr run --bin relay
 ```
 
-The current source check succeeds. The package build still exits with a
-compiler code-generation failure, so the run command is not yet available.
+The package builds and runs with these commands.
 
 The server listens on `127.0.0.1:8080` and accepts up to four concurrent
 connections. Event ID hashing and WebSocket accept digests use `openssl`;
-hexadecimal input handling also uses `xxd`, and `lockf`. These tools must be on `PATH`.
+signature verification uses libsecp256k1 through the Nix-built helper.
+Hexadecimal input handling uses `xxd`, and event storage uses `lockf`. These
+tools must be on `PATH`.
 Accepted events are appended to `.data/relay-events.jsonl` in the working
 directory.
 
