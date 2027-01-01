@@ -1,5 +1,5 @@
 // WebSocket control payloads must preserve arbitrary octets through text channels.
-let env.package.src.relay.websocket_payload.(decode_control_payload, encode_control_payload)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_control_payload, encode_control_payload)
 let env.core.(array.(vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut), num.(u8, u32), option.(none, option, some), result.(err, ok), text.(str, string))
 let env.std.(testing.(expect, it, suite), vec, vec.(at, push, view))
 
@@ -61,7 +61,7 @@ let fragmented_utf8_roundtrip : () -> bool / alloc, state, fail oom, fail bounds
   | () -> (
     let room := arena 64;
     let payload := mut (vec.empty_in room ());
-    match (decode_control_payload "c3" payload, decode_control_payload "a9" payload) with
+    match (append_fragment_payload "c3" payload, append_fragment_payload "a9" payload) with
       | (true, true) -> match str.from_utf8 (vec.view payload) with
         | ok text -> decide_bool (str.len text = 2)
         | err _ -> false

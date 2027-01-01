@@ -4,7 +4,7 @@ let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run)
-let env.package.src.relay.websocket_payload.(decode_control_payload, encode_control_payload)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_control_payload, encode_control_payload)
 
 let env.core.(
   array.(slice, vec),
@@ -273,10 +273,6 @@ let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mu
       let _ := vec.truncate 0 frame;
       websocket_reader publisher peer outgoing room frame fragment_opcode fragments
     )
-
-let append_fragment_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
-  | payload fragments when vec.len fragments + div (str.len payload) 2 ≤ 131072 -> decode_control_payload payload fragments
-  | _ _ -> false
 
 let finish_text_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> mut (vec u8) ->
     result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=

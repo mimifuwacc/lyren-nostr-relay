@@ -1,5 +1,5 @@
 // Byte-safe encoding for WebSocket control payloads carried through text channels.
-let env.core.(array.(slice, vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut, provider), num.(u8, u32), option.(none, option, some), text.(bytes, str, string))
+let env.core.(arith.(div), array.(slice, vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut, provider), num.(u8, u32), option.(none, option, some), text.(bytes, str, string))
 let env.std.(encoding.hex.(encode, lower), vec, vec.(push))
 
 let {pub} encode_control_payload : bytes -> string / alloc, fail oom :=
@@ -9,6 +9,11 @@ let {pub} decode_control_payload : str -> mut (vec u8) -> bool / alloc, state, f
   | payload output -> match str.len payload & 1 with
     | 0 -> decode_control_bytes (str.bytes payload) 0 (str.len payload) output
     | _ -> false
+
+// Append one UTF-8 text-message fragment, decoded from its channel-safe hex form.
+let {pub} append_fragment_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | payload fragments when vec.len fragments + div (str.len payload) 2 ≤ 131072 -> decode_control_payload payload fragments
+  | _ _ -> false
 
 let decode_control_bytes : bytes -> u32 -> u32 -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
   | _ _ remaining _ when remaining = 0 -> true
