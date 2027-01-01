@@ -13,12 +13,13 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
-  encoding.json.(json, problem),
+  encoding.json.(encode, items, json, parse, problem, text, whole),
   list.(cons, list, nil),
   slice,
   slice.(drop, take),
   text.(cut),
 )
+let env.std.encoding.json.(member)
 
 let {pub} websocket_accept_digest := sha1_base64
 
@@ -128,12 +129,12 @@ let valid_event_fields : ref string -> ref string -> ref string -> i64 -> i64 ->
   )
 
 let text_field : ref json -> str -> option string / alloc, fail oom :=
-  | value name -> match json.member name value with
+  | value name -> match member name value with
     | some (json.text field) -> some "${field}"
     | _                      -> none
 
 let number_field : ref json -> str -> option i64 :=
-  | value name -> match json.member name value with
+  | value name -> match member name value with
     | some (json.whole number) -> some number
     | _                        -> none
 

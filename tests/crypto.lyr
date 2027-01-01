@@ -12,6 +12,8 @@ let main :=
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       expect (sha256_hex (string.view "abc"))
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      expect (sha256_hex (string.view "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
     with it "matches the RFC 6455 accept digest"
       expect (digest (string.view "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
         "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
@@ -36,6 +38,33 @@ let main :=
         "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
         "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89"
         "00000000000000000000000000000000000000000000000000000000000000017615fbaf5ae28864013c099742deadb4dba87f11ac6754f93780d5a1837cf197"))
+        "false"
+    with it "verifies official BIP-340 vectors two and three"
+      expect (bool_text (verify_schnorr
+        "dd308afec5777e13121fa72b9cc1b7cc0139715309b086c960e18fd969774eb8"
+        "7e2d58d8b3bcdf1abadec7829054f90dda9805aab56c77333024b9d0a508b75c"
+        "5831aaeed7b44bb74e5eab94ba9d4294c49bcf2a60728d8b4c200f50dd313c1bab745879a5ad954a72c45a91c3a51d3c7adea98d82f8481e0e1e03674a6f3fb7"))
+        "true"
+      expect (bool_text (verify_schnorr
+        "25d1dff95105f5253c4022f628a996ad3a0d95fbf21d468a1b33f8c160d8f517"
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "7eb0509757e246f19449885651611cb965ecc1a187dd51b64fda1edc9637d5ec97582b9cb13db3933705b32ba982af5af25fd78881ebb32771fc5922efc66ea3"))
+        "true"
+    with it "rejects official BIP-340 malformed signature vectors"
+      expect (bool_text (verify_schnorr
+        "eefdea4cdb677750a420fee807eacf21eb9898ae79b9768766e4faa04a2d4a34"
+        "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89"
+        "6cff5c3ba86c69ea4b7376f31a9bcb4f74c1976089b2d9963da2e5543e17776969e89b4c5564d00349106b8497785dd7d1d713a8ae82b32fa79d5f7fc407d39b"))
+        "false"
+      expect (bool_text (verify_schnorr
+        "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+        "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89"
+        "fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a14602975563cc27944640ac607cd107ae10923d9ef7a73c643e166be5ebeafa34b1ac553e2"))
+        "false"
+      expect (bool_text (verify_schnorr
+        "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659"
+        "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89"
+        "1fa62e331edbc21c394792d2ab1100a7b432b013df3f6ff4f99fcb33e0e1515f28890b3edb6e7189b630448b515ce4f8622a954cfe545735aaea5134fccdb2bd"))
         "false"
 
 let bool_text : bool -> string / alloc, fail oom :=
