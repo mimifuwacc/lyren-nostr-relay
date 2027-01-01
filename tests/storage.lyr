@@ -1,13 +1,23 @@
-// JSONL event log parsing starts empty and ignores empty records.
-let env.package.src.nostr.storage.(events_from_jsonl)
-let env.core.(bool.(bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), text.(str, string))
+// JSONL parsing and replacement behavior for stored events.
+let env.package.src.nostr.storage.(events_from_jsonl, latest_events, sort_events)
+let env.core.(bool.(bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), num.(u32), text.(str, string))
 let env.std.(list, list.(list, cons, nil), testing.(expect, it, suite))
 
 let main :=
   | () -> with suite
     with it "returns no events for an empty log"
       expect "${empty (events_from_jsonl (string.copy ""))}" "true"
+    with it "replaces equivalent escaped d tag values"
+      expect "${count (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"one\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":30000,\"created_at\":1,\"tags\":[[\"d\",\"a\\u0062\"]]}\n{\"id\":\"two\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":30000,\"created_at\":2,\"tags\":[[\"d\",\"ab\"]]}"))))}" "1"
+    with it "retains replaceable events with distinct d tags"
+      expect "${count (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"one\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":30000,\"created_at\":1,\"tags\":[[\"d\",\"one\"]]}\n{\"id\":\"two\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":30000,\"created_at\":2,\"tags\":[[\"d\",\"two\"]]}"))))}" "2"
+    with it "replaces kind zero events from the same author"
+      expect "${count (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"one\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":0,\"created_at\":1}\n{\"id\":\"two\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":0,\"created_at\":2}"))))}" "1"
 
 let empty : ref (list a) -> bool :=
   | nil -> true
   | _ -> false
+
+let count : ref (list a) -> u32 :=
+  | nil -> 0
+  | cons (_, later) -> 1 + count later

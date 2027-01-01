@@ -18,7 +18,6 @@ let env.std.(
   encoding.json, encoding.json.(json, problem),
   list, list.(cons, list, nil, reverse),
   slice, slice.(drop, take),
-  text.(cut),
   text.rules.substrings.(first, found),
 )
 
@@ -33,10 +32,6 @@ let {pub} latest_events : list stored_event -> list stored_event / alloc, fail o
 
 let {pub} raw_events : list stored_event -> list string / alloc, fail oom :=
   | events -> stored_raw_events events
-
-let byte_is : bytes -> u32 -> u8 -> bool :=
-  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
-  | _ _ _ -> false
 
 let {pub} stored_event := (
   id : string,
@@ -129,79 +124,7 @@ let stored_event_fields : str -> option (i64, i64) / alloc, fail oom, fail probl
       | _ -> none
 
 let stored_event_d : str -> string / alloc, fail oom, fail problem :=
-  | line -> match d_tag_raw line (str.len line) with
-    | some value -> value
-    | none -> ""
-
-let d_tag_raw : str -> u32 -> option string / alloc, fail oom :=
-  | line left when left = 0 -> none
-  | line left -> match cut "\"tags\"" line with
-    | none -> none
-    | some (before, after_name) -> match last_json_nonspace (str.bytes before) (str.len before) with
-      | some 123 -> scan_d_tag_value after_name
-      | some 44 -> scan_d_tag_value after_name
-      | _ -> d_tag_raw after_name (left - 1)
-
-let scan_d_tag_value : str -> option string / alloc, fail oom :=
-  | after_name -> (
-    let data := str.bytes after_name;
-    let colon := skip_json_space data 0;
-    let value_at := skip_json_space data (colon + 1);
-    match byte_is data colon 58 ∧ byte_is data value_at 91 with
-      | true -> scan_d_tag data (value_at + 1) (slice.len data - value_at - 1)
-      | false -> none
-  )
-
-let scan_d_tag : bytes -> u32 -> u32 -> option string / alloc, fail oom :=
-  | data at left when left = 0 -> none
-  | data at left when at < slice.len data ∧ byte_is data at 34 -> (
-    let prior := last_json_nonspace data at;
-    match prior with
-      | some 91 -> match byte_is data (at + 1) 100 ∧ byte_is data (at + 2) 34 with
-        | true -> match d_value_start data (at + 3) left with
-          | none -> scan_d_tag data (at + 1) (left - 1)
-          | some value_start -> match json_string_end data (value_start + 1) (slice.len data - value_start - 1) false with
-            | none -> scan_d_tag data (at + 1) (left - 1)
-            | some value_end -> match str.from_utf8 (slice.take (value_end - value_start - 1) (slice.drop (value_start + 1) data)) with
-              | err _ -> none
-              | ok value -> some (string.copy value)
-        | false -> scan_d_tag data (at + 1) (left - 1)
-      | _ -> scan_d_tag data (at + 1) (left - 1)
-  )
-  | data at left -> scan_d_tag data (at + 1) (left - 1)
-
-let d_value_start : bytes -> u32 -> u32 -> option u32 :=
-  | data at _ -> (
-    let comma := skip_json_space data at;
-    let quote := skip_json_space data (comma + 1);
-    match byte_is data comma 44 ∧ byte_is data quote 34 with
-      | true -> some quote
-      | false -> none
-  )
-
-let skip_json_space : bytes -> u32 -> u32 :=
-  | data at -> match at with
-    | _ when at < slice.len data ∧ (data[at] = 32 ∨ data[at] = 9 ∨ data[at] = 10 ∨ data[at] = 13) ->
-      skip_json_space data (at + 1)
-    | _ -> at
-
-let json_string_end : bytes -> u32 -> u32 -> bool -> option u32 :=
-  | data at left _ when left = 0 -> none
-  | data at left true when at < slice.len data -> json_string_end data (at + 1) (left - 1) false
-  | data at left false when at < slice.len data ∧ byte_is data at 92 -> json_string_end data (at + 1) (left - 1) true
-  | data at left false when at < slice.len data ∧ byte_is data at 34 -> some at
-  | data at left false when at < slice.len data -> json_string_end data (at + 1) (left - 1) false
-  | _ _ _ _ -> none
-
-let last_json_nonspace : bytes -> u32 -> option u8 :=
-  | data at when at = 0 -> none
-  | data at when at ≤ slice.len data -> match data[at - 1] with
-    | 32 -> last_json_nonspace data (at - 1)
-    | 9 -> last_json_nonspace data (at - 1)
-    | 10 -> last_json_nonspace data (at - 1)
-    | 13 -> last_json_nonspace data (at - 1)
-    | byte -> some byte
-  | _ _ -> none
+  | line -> d_tag (json.parse line)
 
 let stored_event_identity : str -> i64 -> i64 -> string ->
     option (string, string, i64, string, i64, string) / alloc, fail oom :=
