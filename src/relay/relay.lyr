@@ -33,6 +33,7 @@ let env.std.(
 
 let subscription := (id : string, filters : string)
 let websocket_message := (opcode : u8, payload : string)
+let websocket_action := (continue_reading : bool, graceful_close : bool)
 
 let save_event : str -> bytes -> result bool io_error / async, process, alloc, fail oom :=
   | raw id -> (
@@ -205,8 +206,13 @@ let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
     let frame := mut (vec.empty_in room ())
     let incoming := websocket_reader publisher peer outgoing room frame
     let _ := close outgoing
+    let writing := match incoming with
+      | ok true -> writer.await
+      | _ -> (
+        let _ := close receiver;
+        writer.await
+      )
     let _ := close receiver
-    let writing := writer.await
     match incoming with
       | err cause -> err cause
       | ok _ -> writing
@@ -219,32 +225,32 @@ let websocket_writer_start : ref tcp.stream -> line -> provider -> result () io_
   )
 
 let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8) ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame -> match read_websocket_frame peer frame with
     | err cause -> err cause
-    | ok none -> ok ()
+    | ok none -> ok false
     | ok (some message) -> match process_websocket_message publisher outgoing room message with
       | err cause -> err cause
-      | ok false -> ok ()
-      | ok true -> (
+      | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
         let _ := vec.truncate 0 frame;
         websocket_reader publisher peer outgoing room frame
       )
+      | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
 
 let process_websocket_message : line -> ref line -> provider -> websocket_message ->
-    result bool io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    result websocket_action io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | publisher outgoing room message -> match message.opcode with
     | 8 -> match queue_text outgoing (string.view "X${string.view message.payload}") with
       | err e -> err e
-      | ok _ -> ok false
+      | ok _ -> ok (websocket_action (continue_reading := false, graceful_close := true))
     | 9 -> match queue_text outgoing (string.view "P${string.view message.payload}") with
       | err e -> err e
-      | ok _ -> ok true
-    | 10 -> ok true
+      | ok _ -> ok (websocket_action (continue_reading := true, graceful_close := false))
+    | 10 -> ok (websocket_action (continue_reading := true, graceful_close := false))
     | 1 -> match handle_client_command outgoing room publisher (string.view message.payload) with
       | err e -> err e
-      | ok _ -> ok true
-    | _ -> ok false
+      | ok _ -> ok (websocket_action (continue_reading := true, graceful_close := false))
+    | _ -> ok (websocket_action (continue_reading := false, graceful_close := false))
 
 let queue_text : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
   | outgoing text -> send outgoing (string.view "T${text}")
