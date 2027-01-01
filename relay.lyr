@@ -330,7 +330,7 @@ let save_event : str -> result () io_error / async, process, alloc, fail oom :=
     let command :=
       tool "sh"
         |> with_argument "-c"
-        |> with_argument "mkdir -p .data && cat >> .data/relay-events.jsonl"
+        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'cat >> .data/relay-events.jsonl'"
         |> with_input record;
     match process.output command with
       | err cause -> err cause

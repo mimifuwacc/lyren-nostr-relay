@@ -13,7 +13,7 @@ lyr run --bin relay
 
 The server listens on `127.0.0.1:8080` and accepts up to four concurrent
 connections. Event ID hashing and WebSocket accept digests use `openssl`;
-hexadecimal input handling also uses `xxd`. Both tools must be on `PATH`.
+hexadecimal input handling also uses `xxd`, and `lockf`. These tools must be on `PATH`.
 Accepted events are appended to `.data/relay-events.jsonl` in the working
 directory.
 
