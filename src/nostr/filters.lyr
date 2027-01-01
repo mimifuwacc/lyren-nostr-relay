@@ -12,6 +12,7 @@ let env.core.(
 )
 let env.std.(
   encoding.json, encoding.json.(json, problem),
+  list, list.(cons, list, nil),
   slice, slice.(drop, take),
   text.rules.substrings.(first, found),
   vec,
@@ -22,21 +23,17 @@ let {pub} filter_limit : str -> u32 / alloc, fail oom, fail problem :=
 
 let {pub} filters_are_valid : str -> bool / alloc, fail oom, fail problem :=
   | filters -> match json.parse filters with
-    | json.items _ -> filter_object_array (str.bytes filters) 1 (str.len filters - 1)
+    | json.items values -> filter_objects_are_valid values
     | _ -> false
 
-let filter_object_array : bytes -> u32 -> u32 -> bool :=
-  | data at remaining when remaining > 1 ∧ at < slice.len data ∧ data[at] = 123 -> (
-    match json_object_end (slice.drop (at + 1) data) 0 (remaining - 1) 1 false false with
-      | none -> false
-      | some object_end -> match at + 1 + object_end with
-        | next when next < slice.len data -> match data[next] with
-          | 93 when next + 1 = slice.len data -> true
-          | 44 -> filter_object_array data (next + 1) (remaining - 1)
-          | _ -> false
-        | _ -> false
-  )
-  | _ _ _ -> false
+let filter_objects_are_valid : ref (list json) -> bool :=
+  | cons (json.members _, later) -> filter_object_tail_is_valid later
+  | _ -> false
+
+let filter_object_tail_is_valid : ref (list json) -> bool :=
+  | nil -> true
+  | cons (json.members _, later) -> filter_object_tail_is_valid later
+  | _ -> false
 
 let max_filter_limit : str -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, fail problem :=
   | filters offset remaining current when remaining = 0 -> current
