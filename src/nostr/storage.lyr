@@ -33,6 +33,9 @@ let {pub} latest_events : list stored_event -> list stored_event / alloc, fail o
 let {pub} raw_events : list stored_event -> list string / alloc, fail oom :=
   | events -> stored_raw_events events
 
+let {pub} event_lines_for_initial : ref string -> list string / alloc, diverge, fail oom, fail zero_divisor :=
+  | source -> raw_events (latest_events (sort_events (events_from_jsonl source)))
+
 let {pub} stored_event := (
   id : string,
   pubkey : string,

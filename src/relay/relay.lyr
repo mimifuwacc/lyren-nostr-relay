@@ -1,6 +1,6 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
 let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest, websocket_key_is_valid)
-let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events, raw_events)
+let env.package.src.nostr.storage.(event_lines_for_initial)
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run)
@@ -620,10 +620,8 @@ let handle_request :
         | err _ -> complete_request peer subscriptions subscription filters
         | ok data -> (
           let filter_text := string.view filters;
-          let found := events_from_jsonl data;
-          let ordered := sort_events found;
-          let latest := latest_events ordered;
-          match send_subscription_events peer subscription (initial_filter_states filter_text) (raw_events latest) with
+          let found := event_lines_for_initial data;
+          match send_subscription_events peer subscription (initial_filter_states filter_text) found with
             | err e -> err e
             | ok _  -> complete_request peer subscriptions subscription filters
         )
