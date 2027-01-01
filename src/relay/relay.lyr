@@ -516,7 +516,7 @@ let handle_request :
   | peer subscriptions payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
     | some (subscription, filters) -> match filters_are_valid (string.view filters) with
-      | false -> send_closed peer subscription "invalid: REQ requires one or more filter objects"
+      | false -> send_closed peer subscription "invalid: unsupported or malformed REQ filters"
       | true -> match load_events () with
         | err _ -> complete_request peer subscriptions subscription filters
         | ok data -> (

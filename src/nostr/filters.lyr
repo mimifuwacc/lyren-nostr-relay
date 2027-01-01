@@ -32,7 +32,7 @@ let make_filter_states : ref (list json) -> list filter_state / alloc, fail oom,
       make_filter_states later
     )
 
-let initial_filter_limit : ref json -> u32 / alloc, fail oom, fail problem :=
+let initial_filter_limit : ref json -> u32 :=
   | filter -> match json.member "limit" filter with
     | some (json.whole amount) when amount ≤ 0 -> 0
     | some (json.whole amount) when 0 < amount ∧ amount < 4294967295 -> u32 amount
@@ -73,25 +73,55 @@ let filter_object_tail_is_valid : ref (list json) -> bool :=
     | _ -> false
 
 let filter_is_valid : ref json -> bool :=
-  | filter -> exact_hex_field_is_valid "ids" filter
-      ∧ exact_hex_field_is_valid "authors" filter
-      ∧ exact_hex_field_is_valid "#e" filter
-      ∧ exact_hex_field_is_valid "#p" filter
-      ∧ nonnegative_number_field_is_valid "limit" filter
-      ∧ nonnegative_number_field_is_valid "since" filter
-      ∧ nonnegative_number_field_is_valid "until" filter
+  | filter -> filter_members_are_supported filter
 
-let nonnegative_number_field_is_valid : str -> ref json -> bool :=
-  | name filter -> match json.member name filter with
-    | none -> true
-    | some (json.whole value) -> decide_bool (0 ≤ value)
+let filter_members_are_supported : ref json -> bool :=
+  | json.members members -> supported_filter_members members
+  | _ -> false
+
+let supported_filter_members : ref (list (string, json)) -> bool :=
+  | nil -> true
+  | cons ((name, value), later) -> filter_field_is_valid (string.view name) value
+      ∧ supported_filter_members later
+
+let filter_field_is_valid : str -> ref json -> bool :=
+  | name value when name = "ids" ∨ name = "authors" ∨ name = "#e" ∨ name = "#p" ->
+    exact_hex_json_array value
+  | name value when name = "kinds" -> kind_json_array value
+  | name value when name = "since" ∨ name = "until" ∨ name = "limit" -> nonnegative_json_integer value
+  | name value when single_letter_tag_filter name -> text_json_array value
+  | _ _ -> false
+
+let single_letter_tag_filter : str -> bool :=
+  | name -> match str.bytes name with
+    | data when slice.len data = 2 -> decide_bool (data[0] = 35) ∧ ascii_letter (u32 data[1])
     | _ -> false
 
-let exact_hex_field_is_valid : str -> ref json -> bool :=
-  | name filter -> match json.member name filter with
-    | none -> true
-    | some (json.items values) -> exact_hex_values_are_valid values
-    | _ -> false
+let exact_hex_json_array : ref json -> bool :=
+  | json.items values -> exact_hex_values_are_valid values
+  | _ -> false
+
+let text_json_array : ref json -> bool :=
+  | json.items values -> text_json_values_are_valid values
+  | _ -> false
+
+let text_json_values_are_valid : ref (list json) -> bool :=
+  | nil -> true
+  | cons (json.text _, later) -> text_json_values_are_valid later
+  | _ -> false
+
+let kind_json_array : ref json -> bool :=
+  | json.items values -> kind_json_values_are_valid values
+  | _ -> false
+
+let kind_json_values_are_valid : ref (list json) -> bool :=
+  | nil -> true
+  | cons (json.whole kind, later) when 0 ≤ kind ∧ kind ≤ 65535 -> kind_json_values_are_valid later
+  | _ -> false
+
+let nonnegative_json_integer : ref json -> bool :=
+  | json.whole value -> decide_bool (0 ≤ value)
+  | _ -> false
 
 let exact_hex_values_are_valid : ref (list json) -> bool :=
   | nil -> true

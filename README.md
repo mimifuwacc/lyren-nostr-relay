@@ -46,8 +46,9 @@ objects use OR semantics. Each filter's `limit` is applied independently during
 the initial query. Results are ordered newest first, with event ID as the
 tie-breaker. Replaceable events are reduced to the latest event per replacement
 key, and ephemeral events are acknowledged without being persisted. Matching
-persisted events are sent before `EOSE`. A `REQ` with an empty filter list, a
-non-object filter, or invalid exact identifier filters is rejected with `CLOSED`.
+persisted events are sent before `EOSE`. A `REQ` with an empty filter list,
+unsupported filter keys, malformed field values, or invalid exact identifier
+filters is rejected with `CLOSED`.
 
 WebSocket Ping frames receive Pong replies, and Close frames are echoed before
 the connection ends. A subscription stays active after `EOSE`, accepts matching
