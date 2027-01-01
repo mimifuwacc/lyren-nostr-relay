@@ -1,4 +1,6 @@
 // Initial milestone: serve NIP-11 relay information over HTTP.
+let env.package.crypto.(verify_event, sha1_base64)
+
 let env.core.(
   effect.(fail),
   failure.(oom),
