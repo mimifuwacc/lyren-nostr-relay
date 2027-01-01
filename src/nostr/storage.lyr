@@ -1,4 +1,4 @@
-// Append-only JSONL event storage shared by the relay command handlers.
+// Pure JSONL event parsing, ordering, and replacement logic.
 let env.package.src.nostr.protocol.(event_id, event_integer_field, event_kind, event_pubkey)
 
 let env.core.(
@@ -16,31 +16,11 @@ let env.core.(
 )
 let env.std.(
   encoding.json, encoding.json.(json, problem),
-  host.(io_error, tool, with_argument, with_input),
   list, list.(cons, list, nil, reverse),
-  process, slice, slice.(drop, take),
+  slice, slice.(drop, take),
   text.(cut),
   text.rules.substrings.(first, found),
 )
-
-let {pub} save_event : str -> result () io_error / async, process, alloc, fail oom :=
-  | raw -> (
-    let record := "${raw}\n";
-    let command :=
-      tool "sh"
-        |> with_argument "-c"
-        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'cat >> .data/relay-events.jsonl'"
-        |> with_input record;
-    match process.output command with
-      | err cause -> err cause
-      | ok _      -> ok ()
-  )
-
-let {pub} load_events : () -> result string io_error / async, process, alloc, fail oom :=
-  | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
-    | err cause -> err cause
-    | ok done   -> ok done.text
-
 
 let {pub} events_from_jsonl : ref string -> list stored_event / alloc, fail oom, fail problem :=
   | source -> collect_events source 0 (str.len (string.view source)) nil

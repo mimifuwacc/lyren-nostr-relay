@@ -17,13 +17,10 @@ depends	protocol	//package:crypto
 library	storage	src/nostr/storage.lyr
 depends	storage	//package:protocol
 library	filters	src/nostr/filters.lyr
-library	subscriptions	src/nostr/subscriptions.lyr
-depends	subscriptions	//package:filters
 binary	relay	src/relay/relay.lyr
 depends	relay	//package:protocol
 depends	relay	//package:storage
 depends	relay	//package:filters
-depends	relay	//package:subscriptions
 suite	crypto_vectors	tests/crypto.lyr
 depends	crypto_vectors	//package:sha1
 depends	crypto_vectors	//package:sha256
@@ -32,16 +29,15 @@ suite	protocol_vectors	tests/protocol.lyr
 depends	protocol_vectors	//package:protocol
 suite	storage_vectors	tests/storage.lyr
 depends	storage_vectors	//package:storage
-input	.config.lyr	1480	3298767780.747196178
+input	.config.lyr	1338	16478727.1316958735
 input	./src/crypto/sha1.lyr	5875	2147490886.324618188
 input	./src/crypto/sha256.lyr	8766	2804632972.2964762998
 input	./src/crypto/schnorr.lyr	9425	2001098228.3891032046
 input	./src/crypto/crypto.lyr	767	3260245359.2464326659
-input	./src/nostr/protocol.lyr	10458	4201151037.2535864577
-input	./src/nostr/storage.lyr	12512	168504444.3268990700
+input	./src/nostr/protocol.lyr	10400	3832075515.3537809867
+input	./src/nostr/storage.lyr	11754	1158509050.800807472
 input	./src/nostr/filters.lyr	12247	4068491401.1852000779
-input	./src/nostr/subscriptions.lyr	3552	1865660786.2020122182
-input	./src/relay/relay.lyr	21881	3494682318.1874818638
+input	./src/relay/relay.lyr	25476	2395809350.500221972
 input	./tests/crypto.lyr	4506	1698618761.3106722001
 input	./tests/protocol.lyr	496	1536595478.1254565618
 input	./tests/storage.lyr	520	986437264.495572670

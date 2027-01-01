@@ -9,7 +9,6 @@ let env.core.(
   num.(i64, u8, u32),
   option.(none, option, some),
   result.(err, ok),
-  task.(async),
   text.(bytes, str, string),
 )
 let env.std.(
@@ -37,25 +36,25 @@ let {pub} event := (
 let {pub} checked_event :
   str ->
     option event
-      / alloc, async, state, diverge, fail oom, fail bounds, fail problem, fail zero_divisor :=
+      / alloc, state, diverge, fail oom, fail bounds, fail problem, fail zero_divisor :=
   | source -> (
     let value := parse source;
     read_event value source
   )
 
-let {pub} event_is_valid : provider -> str -> bool / alloc, async, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+let {pub} event_is_valid : provider -> str -> bool / alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | room source -> match with (alloc room) (checked_event source) with
     | some _ -> true
     | none -> false
 
 let read_event :
   ref json -> str ->
-    option event / alloc, fail oom, async, state, fail bounds, diverge, fail problem, fail zero_divisor :=
+    option event / alloc, fail oom, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source -> finish_event value source
 
 let finish_event :
   ref json -> str ->
-    option event / alloc, fail oom, async, state, fail bounds, diverge, fail problem, fail zero_divisor :=
+    option event / alloc, fail oom, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source ->
     match (
       text_field value "id",
@@ -83,7 +82,7 @@ let finish_event :
       | _ -> none
 
 let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> ref json -> string -> string ->
-    option event / alloc, async, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
+    option event / alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
   | value source id pubkey created_at kind tags_json content signature -> (
     let tags_text := encode tags_json;
     let canonical :=
@@ -94,7 +93,7 @@ let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> re
   )
 
 let verify_canonical_event : ref string -> ref string -> ref string -> string -> bool /
-  async, alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
+  alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
   | pubkey id signature canonical -> verify_event
     (string.view pubkey)
     (string.view id)

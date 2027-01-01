@@ -4,8 +4,8 @@ A Nostr relay implemented in Lyren.
 
 ## Source layout
 
-- `src/relay/relay.lyr` owns the listener and HTTP/WebSocket flow.
-- `src/nostr/` contains NIP-01 parsing, filtering, storage, and subscription code.
+- `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and process-backed file I/O.
+- `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
 - `.config.lyr` declares the package graph.
@@ -42,7 +42,7 @@ prefixes. Fields within each filter use AND semantics, array values use OR
 semantics, and multiple filter objects use OR semantics. Results are ordered
 newest first, with event ID as the tie-breaker. Replaceable events are reduced
 to the latest event per replacement key, and ephemeral events are acknowledged
-without being persisted. Matching persisted events are sent before `EOSE`.
+without being persisted. Matching persisted events are sent before `EOSE`. A `REQ` with no filters is rejected with `CLOSED`.
 
 WebSocket Ping frames receive Pong replies, and Close frames are echoed before
 the connection ends. Live subscription updates after `EOSE`, effective
