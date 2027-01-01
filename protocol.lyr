@@ -7,13 +7,19 @@ let env.core.(
   effect.(diverge, fail),
   failure.(oom, zero_divisor),
   mem.(alloc, ref),
-  num.(i64, u32),
+  num.(i64, u8, u32),
   option.(none, option, some),
   result.(err, ok),
   task.(async),
   text.(bytes, str, string),
 )
-let env.std.(encoding.json, encoding.json.(json, problem), list.(cons, list, nil))
+let env.std.(
+  encoding.json, encoding.json.(json, problem),
+  list.(cons, list, nil),
+  slice,
+  slice.(drop, take),
+  text.(cut),
+)
 
 let {pub} websocket_accept_digest := sha1_base64
 
@@ -142,3 +148,75 @@ let lower_hex : bytes -> u32 -> bool :=
     | byte when 97 ≤ byte ∧ byte ≤ 102 -> lower_hex data (at + 1)
     | _ -> false
   | _ _ -> false
+
+let {pub} event_id : str -> option bytes :=
+  | raw -> event_id_after raw (str.len raw)
+
+let event_id_after : str -> u32 -> option bytes :=
+  | raw left when left = 0 -> none
+  | raw left -> match cut "\"id\"" raw with
+    | none -> none
+    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> match event_field_colon after_name with
+        | some id -> some id
+        | none -> event_id_after after_name (left - 1)
+      | some 44 -> match event_field_colon after_name with
+        | some id -> some id
+        | none -> event_id_after after_name (left - 1)
+      | _ -> event_id_after after_name (left - 1)
+
+let {pub} event_pubkey : str -> option bytes :=
+  | raw -> event_pubkey_after raw (str.len raw)
+
+let event_pubkey_after : str -> u32 -> option bytes :=
+  | raw left when left = 0 -> none
+  | raw left -> match cut "\"pubkey\"" raw with
+    | none -> none
+    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> match event_field_colon after_name with
+        | some pubkey -> some pubkey
+        | none -> event_pubkey_after after_name (left - 1)
+      | some 44 -> match event_field_colon after_name with
+        | some pubkey -> some pubkey
+        | none -> event_pubkey_after after_name (left - 1)
+      | _ -> event_pubkey_after after_name (left - 1)
+
+let event_field_colon : str -> option bytes :=
+  | after_name -> (
+    let data := str.bytes after_name;
+    let at := skip_json_space data 0;
+    match byte_is data at 58 with
+      | false -> none
+      | true -> (
+        let value_at := skip_json_space data (at + 1);
+        match quoted_id_start data value_at with
+          | none -> none
+          | some start -> some (slice.take 64 (slice.drop (start + 1) data))
+      )
+  )
+
+let last_nonspace : bytes -> u32 -> option u8 :=
+  | data at when at = 0 -> none
+  | data at when 0 < at ∧ at - 1 < slice.len data -> match data[at - 1] with
+    | 32 -> last_nonspace data (at - 1)
+    | 9 -> last_nonspace data (at - 1)
+    | 10 -> last_nonspace data (at - 1)
+    | 13 -> last_nonspace data (at - 1)
+    | byte -> some byte
+  | _ _ -> none
+
+let quoted_id_start : bytes -> u32 -> option u32 :=
+  | data at when at < slice.len data -> match data[at] with
+    | 34 -> some at
+    | _  -> none
+  | _ _ -> none
+
+let skip_json_space : bytes -> u32 -> u32 :=
+  | data at -> match at with
+    | _ when at < slice.len data ∧ (data[at] = 32 ∨ data[at] = 9 ∨ data[at] = 10 ∨ data[at] = 13) ->
+      skip_json_space data (at + 1)
+    | _ -> at
+
+let byte_is : bytes -> u32 -> u8 -> bool :=
+  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
+  | _ _ _ -> false
