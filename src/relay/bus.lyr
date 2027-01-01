@@ -57,7 +57,7 @@ let serve : ref line -> mut (vec line) -> () / async, net, alloc, state, fail oo
 let broadcast : mut (vec line) -> str -> u32 -> () / async, net, alloc, state, fail oom, diverge :=
   | sessions event at when at < vec.len sessions -> match vec.at at sessions with
     | none -> broadcast sessions event (at + 1)
-    | some endpoint -> match send endpoint event with
+    | some endpoint -> match send endpoint (string.view "E${event}") with
       | err _ -> (
         let _ := vec.remove at sessions;
         broadcast sessions event at
