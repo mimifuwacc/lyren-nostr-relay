@@ -381,7 +381,7 @@ let event_exists_after : str -> bytes -> u32 -> u32 -> bool :=
 let handle_request :
   ref tcp.stream -> str ->
     result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+    ) io_error / async, net, process, alloc, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
     | some (subscription, filters) -> match load_events () with
@@ -459,7 +459,7 @@ let send_notice :
 
 let send_text :
   ref tcp.stream -> string ->
-    result () io_error / async, net, alloc, fail oom, diverge :=
+    result () io_error / async, net, alloc, diverge :=
   | peer payload when str.len (string.view payload) ≤ 125   -> (
     let room   := arena 2;
     let header := mut (vec.empty_in room ());
