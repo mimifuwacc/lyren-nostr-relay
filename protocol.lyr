@@ -2,15 +2,16 @@
 let env.package.crypto.(sha1_base64, verify_event)
 
 let env.core.(
+  array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail),
   failure.(oom, zero_divisor),
   mem.(alloc, ref),
-  num.(i64),
+  num.(i64, u32),
   option.(none, option, some),
   result.(err, ok),
   task.(async),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(encoding.json, encoding.json.(json, problem), list.(cons, list, nil))
 
@@ -65,6 +66,10 @@ let read_event :
               ∧ str.len (string.view signature) = 128
               ∧ 0 ≤ created_at
               ∧ 0 ≤ kind
+              ∧ kind ≤ 65535
+              ∧ lower_hex (str.bytes (string.view id)) 0 = true
+              ∧ lower_hex (str.bytes (string.view pubkey)) 0 = true
+              ∧ lower_hex (str.bytes (string.view signature)) 0 = true
               ∧ valid_tag_rows tags = true
           ) -> (
             let tags_text    := json.encode tags_json;
@@ -117,10 +122,23 @@ let number_text : ref json -> str -> string / alloc, fail oom :=
 
 let valid_tag_rows : ref (list json) -> bool :=
   | nil -> true
-  | cons (json.items row, later) -> valid_tag_values row ∧ valid_tag_rows later
+  | cons (json.items row, later) -> valid_tag_row row ∧ valid_tag_rows later
   | _                            -> false
 
-let valid_tag_values : ref (list json) -> bool :=
+let valid_tag_row : ref (list json) -> bool :=
+  | nil -> false
+  | cons (json.text _, later) -> valid_tag_tail later
+  | _ -> false
+
+let valid_tag_tail : ref (list json) -> bool :=
   | nil -> true
-  | cons (json.text _, later) -> valid_tag_values later
-  | _                         -> false
+  | cons (json.text _, later) -> valid_tag_tail later
+  | _ -> false
+
+let lower_hex : bytes -> u32 -> bool :=
+  | data at when at = slice.len data -> true
+  | data at when at < slice.len data -> match data[at] with
+    | byte when 48 ≤ byte ∧ byte ≤ 57 -> lower_hex data (at + 1)
+    | byte when 97 ≤ byte ∧ byte ≤ 102 -> lower_hex data (at + 1)
+    | _ -> false
+  | _ _ -> false
