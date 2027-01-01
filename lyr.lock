@@ -43,10 +43,10 @@ input	./src/crypto/crypto.lyr	767	3260245359.2464326659
 input	./src/nostr/protocol.lyr	10400	3832075515.3537809867
 input	./src/nostr/storage.lyr	8301	2340755054.3511187932
 input	./src/nostr/filters.lyr	11044	3037819749.147034547
-input	./src/relay/commands.lyr	503	2428262031.3587033671
-input	./src/relay/relay.lyr	29742	997247506.1347090510
+input	./src/relay/commands.lyr	790	3045713787.3919604967
+input	./src/relay/relay.lyr	29497	3936014349.204425637
 input	./tests/crypto.lyr	4506	1698618761.3106722001
 input	./tests/protocol.lyr	496	1536595478.1254565618
 input	./tests/storage.lyr	1982	3761592078.3901231210
 input	./tests/filters.lyr	2708	673478061.2550455745
-input	./tests/commands.lyr	1201	1154786581.1119096465
+input	./tests/commands.lyr	1766	2144827492.1848524682

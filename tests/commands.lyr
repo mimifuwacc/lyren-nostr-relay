@@ -1,5 +1,5 @@
 // WebSocket command names are read as JSON, including legal whitespace.
-let env.package.src.relay.commands.(command_name)
+let env.package.src.relay.commands.(command_name, event_body)
 let env.core.(bool.(bool, decide_bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), option.(none, option, some), text.(str, string))
 let env.std.testing.(expect, it, suite)
 
@@ -15,6 +15,12 @@ let main :=
       expect "${missing (command_name "[\"REQ\"")}" "true"
     with it "rejects a command without a string name"
       expect "${missing (command_name "[1, {}]")}" "true"
+    with it "accepts exactly one EVENT object argument"
+      expect "${has_event_body "[ \"EVENT\", { \"id\": \"x\" } ]"}" "true"
+    with it "rejects an EVENT with an extra argument"
+      expect "${missing (event_body "[\"EVENT\", {}, {}]")}" "true"
+    with it "rejects a non-object EVENT argument"
+      expect "${missing (event_body "[\"EVENT\", []]")}" "true"
 
 let missing : option a -> bool :=
   | none -> true
@@ -23,4 +29,9 @@ let missing : option a -> bool :=
 let is_command : str -> str -> bool / alloc, fail oom :=
   | payload wanted -> match command_name payload with
     | some name -> decide_bool (string.view name = wanted)
+    | _ -> false
+
+let has_event_body : str -> bool / alloc, fail oom :=
+  | payload -> match event_body payload with
+    | some body -> decide_bool (string.view body = "{\"id\":\"x\"}")
     | _ -> false

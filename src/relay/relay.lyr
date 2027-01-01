@@ -1,8 +1,8 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
 let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
 let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events, raw_events)
-let env.package.src.nostr.filters.(event_span, filter_limit, filters_are_valid, raw_event_matches_any_filter)
-let env.package.src.relay.commands.(command_name)
+let env.package.src.nostr.filters.(filter_limit, filters_are_valid, raw_event_matches_any_filter)
+let env.package.src.relay.commands.(command_name, event_body)
 
 let env.core.(
   array.(slice, vec),
@@ -296,7 +296,9 @@ let handle_command :
     result (
     ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer room subscriptions payload -> match command_name payload with
-    | some name when string.view name = "EVENT" -> handle_event peer room subscriptions payload
+    | some name when string.view name = "EVENT" -> match event_body payload with
+      | some raw -> handle_event peer room subscriptions (string.view raw)
+      | none -> send_notice peer "malformed EVENT command"
     | some name when string.view name = "REQ" -> handle_request peer subscriptions payload
     | some name when string.view name = "CLOSE" -> match close_parts payload with
       | some id -> (remove_subscription subscriptions (string.view id); ok ())
@@ -307,16 +309,7 @@ let handle_event :
   ref tcp.stream -> provider -> mut (vec subscription) -> str ->
     result (
     ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame_room subscriptions payload -> (
-    match event_span (str.bytes payload) with
-    | none -> send_notice peer "malformed event JSON"
-    | some (start, end_at) -> (
-      let part := take (end_at - start) (drop start (str.bytes payload));
-      match with (alloc frame_room) (str.from_utf8 part) with
-        | err _  -> send_notice peer "malformed event JSON"
-        | ok raw -> handle_event_line peer subscriptions frame_room raw
-    )
-  )
+  | peer frame_room subscriptions raw -> handle_event_line peer subscriptions frame_room raw
 
 let handle_event_line :
   ref tcp.stream -> mut (vec subscription) -> provider -> str ->

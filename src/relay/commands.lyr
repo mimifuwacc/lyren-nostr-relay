@@ -1,8 +1,14 @@
 // Read a NIP-01 command name from a JSON array.
 let env.core.(effect.(attempt, fail), failure.(oom), mem.(alloc), option.(none, option, some), result.(ok), text.(str, string))
-let env.std.(encoding.json, encoding.json.(json, problem), list, list.(cons, list))
+let env.std.(encoding.json, encoding.json.(json, problem), list, list.(cons, list, nil))
 
 let {pub} command_name : str -> option string / alloc, fail oom :=
   | source -> match with (attempt problem) (json.parse source) with
     | ok (json.items (cons (json.text name, _))) -> some (string.copy (string.view name))
+    | _ -> none
+
+let {pub} event_body : str -> option string / alloc, fail oom :=
+  | source -> match with (attempt problem) (json.parse source) with
+    | ok (json.items (cons (json.text "EVENT", cons (json.members fields, nil)))) ->
+      some (json.encode (json.members fields))
     | _ -> none
