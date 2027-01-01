@@ -1,14 +1,26 @@
 // Initial milestone: serve NIP-11 relay information over HTTP.
-let env.core.(effect.(fail), failure.(oom), mem.(alloc, ref), text.(string))
-let env.std.(http, http.(get, missing, reply, request))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, some),
+  text.(string),
+)
+let env.std.(http, http.(field, get, missing, reply, request, text, with_field))
 
 let main :=
   | () -> http.serve 8080 (http.at_localhost 8080 app) ()
 
-let app : request -> ref s -> reply s / alloc, fail oom :=
+let app : request -> ref s -> reply s / alloc, fail oom, field :=
   | (get "/") _ ->
-    http.with_field "Content-Type" "application/nostr+json" (http.json """
-      {"name":"lyren-nostr-relay","description":"Nostr relay written in Lyren",
-       "supported_nips":[11],"software":"lyren-nostr-relay","version":"0.1.0"}
-      """)
+    match field "Accept" with
+      | some "application/nostr+json" ->
+        http.with_field "Access-Control-Allow-Origin" "*"
+          (http.with_field "Access-Control-Allow-Headers" "Accept, Content-Type"
+            (http.with_field "Access-Control-Allow-Methods" "GET, OPTIONS"
+              (http.with_field "Content-Type" "application/nostr+json" (http.json """
+                {"name":"lyren-nostr-relay","description":"Nostr relay written in Lyren",
+                 "supported_nips":[11],"software":"lyren-nostr-relay","version":"0.1.0"}
+                """))))
+      | _ -> http.text "Nostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
   | _ _ -> missing
