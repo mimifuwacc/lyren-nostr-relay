@@ -36,31 +36,33 @@ let {pub} run : ref line -> () / async, net, alloc, state, fail oom, diverge :=
   )
 
 let serve : ref line -> mut (vec line) -> () / async, net, alloc, state, fail oom, diverge :=
-  | broker sessions -> match receive broker with
-    | err _ -> ()
-    | ok none -> ()
-    | ok (some message) -> match cut "R" (string.view message) with
-      | some ("", endpoint_text) -> match u32.parse endpoint_text with
-        | err _ -> serve broker sessions
-        | ok endpoint -> (
-          let target := held endpoint;
-          let _ := vec.push target sessions;
-          serve broker sessions
-        )
-      | _ -> match cut "E" (string.view message) with
-        | some ("", event) -> (
-          broadcast sessions event 0;
-          serve broker sessions
-        )
-        | _ -> serve broker sessions
+  | broker sessions -> loop () with
+    | () -> match receive broker with
+      | err _ -> ()
+      | ok none -> ()
+      | ok (some message) -> match cut "R" (string.view message) with
+        | some ("", endpoint_text) -> match u32.parse endpoint_text with
+          | err _ -> next ()
+          | ok endpoint -> (
+            let target := held endpoint;
+            let _ := vec.push target sessions;
+            next ()
+          )
+        | _ -> match cut "E" (string.view message) with
+          | some ("", event) -> (
+            broadcast sessions event 0;
+            next ()
+          )
+          | _ -> next ()
 
 let broadcast : mut (vec line) -> str -> u32 -> () / async, net, alloc, state, fail oom, diverge :=
-  | sessions event at when at < vec.len sessions -> match vec.at at sessions with
-    | none -> broadcast sessions event (at + 1)
-    | some endpoint -> match send endpoint (string.view "E${event}") with
-      | err _ -> (
-        let _ := vec.remove at sessions;
-        broadcast sessions event at
-      )
-      | ok _ -> broadcast sessions event (at + 1)
-  | _ _ _ -> ()
+  | sessions event start -> loop start with
+    | at when at < vec.len sessions -> match vec.at at sessions with
+      | none -> next (at + 1)
+      | some endpoint -> match send endpoint (string.view "E${event}") with
+        | err _ -> (
+          let _ := vec.remove at sessions;
+          next at
+        )
+        | ok _ -> next (at + 1)
+    | _ -> ()
