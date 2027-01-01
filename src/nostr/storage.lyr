@@ -21,7 +21,7 @@ let env.std.(
   text.rules.substrings.(first, found),
 )
 
-let {pub} events_from_jsonl : ref string -> list stored_event / alloc, fail oom :=
+let {pub} events_from_jsonl : ref string -> list stored_event / alloc, diverge, fail oom :=
   | source -> collect_events source 0 (str.len (string.view source)) nil
 
 let {pub} sort_events : list stored_event -> list stored_event / alloc, diverge, fail oom, fail zero_divisor :=
@@ -96,25 +96,27 @@ let merge_stored_events : u32 -> list stored_event -> list stored_event ->
       | false -> cons (right_event, merge_stored_events (remaining - 1) (cons (left_event, left_rest)) right_rest)
 
 let collect_events :
-  ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom :=
-  | source offset remaining stored when remaining = 0 -> stored
-  | source offset remaining stored -> (
-    let tail := slice.drop offset (str.bytes (string.view source));
-    match first (str.bytes "\n") tail with
-      | found line_length -> match str.from_utf8 (slice.take line_length tail) with
-        | err _ -> collect_events source (offset + line_length + 1) (remaining - 1) stored
-        | ok line -> match stored_event_from_line line with
-          | none -> collect_events source (offset + line_length + 1) (remaining - 1) stored
-          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
-            collect_events source (offset + line_length + 1) (remaining - 1)
-              (cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored))
-      | _ -> match str.from_utf8 tail with
-        | err _ -> stored
-        | ok line -> match stored_event_from_line line with
-          | none -> stored
-          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
-            cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
-  )
+  ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, diverge, fail oom :=
+  | source offset remaining stored -> loop (offset, remaining, stored) with
+    | (_, 0, events) -> events
+    | (at, left, events) -> (
+      let tail := slice.drop at (str.bytes (string.view source));
+      match first (str.bytes "\n") tail with
+        | found line_length -> match str.from_utf8 (slice.take line_length tail) with
+          | err _ -> next (at + line_length + 1, left - 1, events)
+          | ok line -> match stored_event_from_line line with
+            | none -> next (at + line_length + 1, left - 1, events)
+            | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+              let event := stored_event
+                (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw)
+              next (at + line_length + 1, left - 1, cons (event, events))
+        | _ -> match str.from_utf8 tail with
+          | err _ -> events
+          | ok line -> match stored_event_from_line line with
+            | none -> events
+            | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+              cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), events)
+    )
 
 let stored_event_from_line : str -> option (string, string, i64, string, i64, string) / alloc, fail oom :=
   | line -> (
