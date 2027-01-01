@@ -1,0 +1,66 @@
+// A small actor that fans published event JSON out to live WebSocket sessions.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, provider, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(bytes, str, string),
+)
+let env.std.(
+  channel.(held, line, receive, send),
+  host.(io_error),
+  num.u32,
+  text.(cut),
+  vec,
+  vec.(at, push, remove),
+)
+
+// Register one session's private inbox with the broker.
+let {pub} register : ref line -> line -> result () io_error / async, net, alloc, diverge, fail oom :=
+  | broker (held endpoint) -> send broker (string.view "R${endpoint}")
+
+// Publish one validated event to every registered session inbox.
+let {pub} publish : ref line -> str -> result () io_error / async, net, alloc, diverge, fail oom :=
+  | broker raw -> send broker (string.view "E${raw}")
+
+// Own and service the shared broker inbox for the lifetime of the relay.
+let {pub} run : ref line -> () / async, net, alloc, state, fail oom, diverge :=
+  | broker -> (
+    let room := arena 65536;
+    let sessions := mut (vec.empty_in room ());
+    serve broker sessions
+  )
+
+let serve : ref line -> mut (vec line) -> () / async, net, alloc, state, fail oom, diverge :=
+  | broker sessions -> match receive broker with
+    | err _ -> ()
+    | ok none -> ()
+    | ok (some message) -> match cut "R" (string.view message) with
+      | some ("", endpoint_text) -> match u32.parse endpoint_text with
+        | err _ -> serve broker sessions
+        | ok endpoint -> (
+          let target := held endpoint;
+          let _ := vec.push target sessions;
+          serve broker sessions
+        )
+      | _ -> match cut "E" (string.view message) with
+        | some ("", event) -> (
+          broadcast sessions event 0;
+          serve broker sessions
+        )
+        | _ -> serve broker sessions
+
+let broadcast : mut (vec line) -> str -> u32 -> () / async, net, alloc, state, fail oom, diverge :=
+  | sessions event at when at < vec.len sessions -> match vec.at at sessions with
+    | none -> broadcast sessions event (at + 1)
+    | some endpoint -> match send endpoint event with
+      | err _ -> (
+        let _ := vec.remove at sessions;
+        broadcast sessions event at
+      )
+      | ok _ -> broadcast sessions event (at + 1)
+  | _ _ _ -> ()
