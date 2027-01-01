@@ -13,13 +13,13 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
-  encoding.json.(encode, items, json, parse, problem, text, whole),
+  encoding.json,
+  encoding.json.(encode, items, json, member, parse, problem, text, whole),
   list.(cons, list, nil),
   slice,
   slice.(drop, take),
   text.(cut),
 )
-let env.std.encoding.json.(member)
 
 let {pub} websocket_accept_digest := sha1_base64
 
@@ -37,32 +37,32 @@ let {pub} event := (
 let {pub} checked_event :
   str ->
     option event
-      / alloc, async, process, state, diverge, fail oom, fail bounds, fail problem, fail zero_divisor :=
+      / alloc, async, state, diverge, fail oom, fail bounds, fail problem, fail zero_divisor :=
   | source -> (
-    let value := json.parse source;
+    let value := parse source;
     read_event value source
   )
 
-let {pub} event_is_valid : provider -> str -> bool / alloc, async, process, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+let {pub} event_is_valid : provider -> str -> bool / alloc, async, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | room source -> match with (alloc room) (checked_event source) with
     | some _ -> true
     | none -> false
 
 let read_event :
   ref json -> str ->
-    option event / alloc, fail oom, async, process, state, fail bounds, diverge, fail problem, fail zero_divisor :=
+    option event / alloc, fail oom, async, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source -> finish_event value source
 
 let finish_event :
   ref json -> str ->
-    option event / alloc, fail oom, async, process, state, fail bounds, diverge, fail problem, fail zero_divisor :=
+    option event / alloc, fail oom, async, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source ->
     match (
       text_field value "id",
       text_field value "pubkey",
       number_field value "created_at",
       number_field value "kind",
-      json.member "tags" value,
+      member "tags" value,
       text_field value "content",
       text_field value "sig",
     ) with
@@ -83,9 +83,9 @@ let finish_event :
       | _ -> none
 
 let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> ref json -> string -> string ->
-    option event / alloc, async, process, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
+    option event / alloc, async, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
   | value source id pubkey created_at kind tags_json content signature -> (
-    let tags_text := json.encode tags_json;
+    let tags_text := encode tags_json;
     let canonical :=
       "[0,${quoted_field value "pubkey"},${number_text value "created_at"},${number_text value "kind"},${tags_text},${quoted_field value "content"}]";
     match verify_canonical_event pubkey id signature canonical with
@@ -94,7 +94,7 @@ let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> re
   )
 
 let verify_canonical_event : ref string -> ref string -> ref string -> string -> bool /
-  async, process, alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
+  async, alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
   | pubkey id signature canonical -> verify_event
     (string.view pubkey)
     (string.view id)
@@ -139,13 +139,13 @@ let number_field : ref json -> str -> option i64 :=
     | _                        -> none
 
 let quoted_field : ref json -> str -> string / alloc, fail oom :=
-  | value name -> match json.member name value with
-    | some field -> json.encode field
+  | value name -> match member name value with
+    | some field -> encode field
     | _          -> "null"
 
 let number_text : ref json -> str -> string / alloc, fail oom :=
-  | value name -> match json.member name value with
-    | some field -> json.encode field
+  | value name -> match member name value with
+    | some field -> encode field
     | _          -> "0"
 
 let valid_tag_rows : ref (list json) -> bool :=
