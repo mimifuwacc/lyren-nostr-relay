@@ -15,7 +15,9 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
+  cmp, cmp.(equal, greater, less, texts),
   encoding.json, encoding.json.(json, problem),
+  list, list.(cons, list, nil, sort),
   host.(finished, io_error, tool, with_argument, with_input),
   net.tcp, process, slice,
   slice.(drop, take),
@@ -266,9 +268,11 @@ let handle_event :
                 | some id -> send_ok peer id false "invalid: event validation failed"
               | true -> match event_id raw with
                 | none -> send_notice peer "malformed event id"
-                | some id -> match save_event raw with
-                  | err _ -> send_ok peer id false "error: event storage failed"
-                  | ok _  -> send_ok peer id true ""
+                | some id -> match is_ephemeral_event raw with
+                  | true -> send_ok peer id true ""
+                  | false -> match save_event raw with
+                    | err _ -> send_ok peer id false "error: event storage failed"
+                    | ok _  -> send_ok peer id true ""
     )
   )
 
@@ -280,6 +284,14 @@ let validate_event :
       | some _ -> true
   )
 
+let is_ephemeral_event : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> (
+    let event := json.parse raw;
+    match json.member "kind" event with
+      | some (json.whole kind) -> 20000 ≤ kind ∧ kind < 30000
+      | _ -> false
+  )
+
 let event_id : str -> option bytes :=
   | raw -> event_id_after raw (str.len raw)
 
@@ -288,15 +300,31 @@ let event_id_after : str -> u32 -> option bytes :=
   | raw left -> match cut "\"id\"" raw with
     | none -> none
     | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
-      | some 123 -> match event_id_colon after_name with
+      | some 123 -> match event_field_colon after_name with
         | some id -> some id
         | none -> event_id_after after_name (left - 1)
-      | some 44 -> match event_id_colon after_name with
+      | some 44 -> match event_field_colon after_name with
         | some id -> some id
         | none -> event_id_after after_name (left - 1)
       | _ -> event_id_after after_name (left - 1)
 
-let event_id_colon : str -> option bytes :=
+let event_pubkey : str -> option bytes :=
+  | raw -> event_pubkey_after raw (str.len raw)
+
+let event_pubkey_after : str -> u32 -> option bytes :=
+  | raw left when left = 0 -> none
+  | raw left -> match cut "\"pubkey\"" raw with
+    | none -> none
+    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> match event_field_colon after_name with
+        | some pubkey -> some pubkey
+        | none -> event_pubkey_after after_name (left - 1)
+      | some 44 -> match event_field_colon after_name with
+        | some pubkey -> some pubkey
+        | none -> event_pubkey_after after_name (left - 1)
+      | _ -> event_pubkey_after after_name (left - 1)
+
+let event_field_colon : str -> option bytes :=
   | after_name -> (
     let data := str.bytes after_name;
     let at := skip_json_space data 0;
@@ -350,18 +378,133 @@ let load_events : () -> result string io_error / async, process, alloc, fail oom
     | err cause -> err cause
     | ok done   -> ok done.text
 
+let stored_event := (
+  id : str,
+  pubkey : str,
+  kind : i64,
+  d : string,
+  created_at : i64,
+  raw : str,
+)
+
+let stored_order : ref stored_event -> ref stored_event -> cmp.ordering :=
+  | (id := left_id, pubkey := _, kind := _, d := _, created_at := left_time, raw := _)
+      (id := right_id, pubkey := _, kind := _, d := _, created_at := right_time, raw := _) ->
+    match left_time with
+      | _ when right_time < left_time -> less
+      | _ when left_time < right_time -> greater
+      | _ -> cmp.texts left_id right_id
+
 let handle_request :
   ref tcp.stream -> provider -> str ->
     result (
     ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer room payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
-    | some (subscription, filter_text) ->
-      match load_events () with
-        | err _   -> send_eose peer "${subscription}"
-        | ok data -> match send_event_lines peer subscription filter_text (filter_limit filter_text) (string.view data) with
+    | some (subscription, filters) -> match load_events () with
+      | err _ -> send_eose peer subscription
+      | ok data -> with (alloc room) (
+        let found := collect_events room filters data 0 (str.len (string.view data)) nil;
+        let ordered := list.sort stored_order found;
+        let latest := retain_replaceable ordered nil;
+        match send_stored_events peer subscription latest (filter_limit filters) with
           | err e -> err e
-          | ok _  -> send_eose peer "${subscription}"
+          | ok _  -> send_eose peer subscription
+      )
+
+let collect_events :
+  provider -> str -> ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
+  | room filters source offset remaining stored when remaining = 0 -> stored
+  | room filters source offset remaining stored -> with (alloc room) (
+    let tail := slice.drop offset (str.bytes (string.view source));
+    match first (str.bytes "\n") tail with
+      | found line_length -> match str.from_utf8 (slice.take line_length tail) with
+        | err _ -> collect_events room filters source (offset + line_length + 1) (remaining - 1) stored
+        | ok line -> match matching_event filters line with
+          | none -> collect_events room filters source (offset + line_length + 1) (remaining - 1) stored
+          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+            collect_events room filters source (offset + line_length + 1) (remaining - 1)
+              (cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored))
+      | _ -> match str.from_utf8 tail with
+        | err _ -> stored
+        | ok line -> match matching_event filters line with
+          | none -> stored
+          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+            cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
+  )
+
+let matching_event : str -> str -> option (str, str, i64, string, i64, str) / alloc, fail oom, fail problem :=
+  | filters line -> (
+    let event := json.parse line;
+    match event_matches_any_filter filters event 0 (str.len filters) with
+      | false -> none
+      | true -> match (
+        json.member "created_at" event,
+        json.member "kind" event,
+        d_tag event,
+        event_pubkey line,
+        event_id line
+      ) with
+        | (some (json.whole created_at), some (json.whole kind), d, some pubkey_bytes, some id_bytes) ->
+          match (str.from_utf8 pubkey_bytes, str.from_utf8 id_bytes) with
+            | (ok pubkey, ok id) -> some (id, pubkey, kind, d, created_at, line)
+            | _ -> none
+        | _ -> none
+  )
+
+let same_text : str -> str -> bool :=
+  | left right when str.len left = str.len right -> match first (str.bytes left) (str.bytes right) with
+    | found 0 -> true
+    | _ -> false
+  | _ _ -> false
+
+let d_tag : ref json -> string / alloc, fail oom :=
+  | event -> match json.member "tags" event with
+    | some (json.items tags) -> match find_d_tag tags with
+      | some value -> value
+      | none -> ""
+    | _ -> ""
+
+let find_d_tag : ref (list json) -> option string / alloc, fail oom :=
+  | nil -> none
+  | cons (json.items row, later) -> match row with
+    | cons (json.text name, cons (json.text value, _)) -> match same_text (string.view name) "d" with
+      | true -> some (string.copy (string.view value))
+      | false -> find_d_tag later
+    | _ -> find_d_tag later
+  | _ -> none
+
+let retain_replaceable : list stored_event -> list stored_event -> list stored_event / alloc, fail oom :=
+  | nil retained -> list.reverse retained
+  | (cons (event, rest)) retained -> match replaceable_kind event.kind with
+    | false -> retain_replaceable rest (cons (event, retained))
+    | true -> match has_replaceable_key event.kind event.pubkey (string.view event.d) retained with
+      | true -> retain_replaceable rest retained
+      | false -> retain_replaceable rest (cons (event, retained))
+
+let replaceable_kind : i64 -> bool :=
+  | kind -> decide_bool (kind = 0) ∨ decide_bool (kind = 3)
+      ∨ (10000 ≤ kind ∧ kind < 20000)
+      ∨ (30000 ≤ kind ∧ kind < 40000)
+
+let has_replaceable_key : i64 -> str -> str -> ref (list stored_event) -> bool :=
+  | kind _ _ nil -> false
+  | kind pubkey d (cons (prior, rest)) ->
+    (decide_bool (kind = prior.kind)
+      ∧ same_text pubkey prior.pubkey
+      ∧ (kind < 30000 ∨ same_text d (string.view prior.d)))
+      ∨ has_replaceable_key kind pubkey d rest
+
+let send_stored_events :
+  ref tcp.stream -> ref string -> list stored_event -> u32 ->
+    result () io_error / async, net, alloc, fail oom, diverge :=
+  | peer subscription _ remaining when remaining = 0 -> ok ()
+  | peer subscription nil _ -> ok ()
+  | peer subscription (cons (stored, later)) remaining -> match send_event_line peer subscription (
+    stored.raw
+  ) with
+    | err e -> err e
+    | ok _  -> send_stored_events peer subscription later (remaining - 1)
 
 let request_parts : str -> option (string, str) / alloc, fail oom :=
   | payload -> match cut "[\"REQ\",\"" payload with
@@ -375,26 +518,6 @@ let request_parts : str -> option (string, str) / alloc, fail oom :=
         ) with
           | err _ -> none
           | ok _  -> some ("${id}", rest)
-
-let send_event_lines :
-  ref tcp.stream -> ref string -> str -> u32 -> str ->
-    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
-  | peer subscription filters remaining text when remaining = 0 -> ok ()
-  | peer subscription filters remaining text -> match cut "\n" text with
-    | some (line, rest) when str.len line = 0 -> send_event_lines peer subscription filters remaining rest
-    | some (line, rest) ->
-      let event := json.parse line
-      match event_matches_any_filter filters event 0 (str.len filters) with
-        | false -> send_event_lines peer subscription filters remaining rest
-        | true -> match send_event_line peer subscription line with
-          | err e -> err e
-          | ok _  -> send_event_lines peer subscription filters (remaining - 1) rest
-    | none when str.len text = 0 -> ok ()
-    | none ->
-      let event := json.parse text
-      match event_matches_any_filter filters event 0 (str.len filters) with
-        | false -> ok ()
-        | true  -> send_event_line peer subscription text
 
 let filter_limit : str -> u32 / alloc, fail oom, fail problem :=
   | filters -> max_filter_limit filters 0 (str.len filters) 0
@@ -440,17 +563,18 @@ let filters_match : ref json -> ref json -> bool / alloc, fail oom, fail problem
       ∧ number_array_field_matches "kinds" "kind" filter event
       ∧ bound_field_matches "since" "created_at" filter event true
       ∧ bound_field_matches "until" "created_at" filter event false
-      ∧ tag_field_matches "#e" "e" filter event
-      ∧ tag_field_matches "#p" "p" filter event
+      ∧ tag_letters_match filter event 122
 
 let prefix_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter_name event_name filter event -> match json.member filter_name filter with
     | none -> true
     | some prefixes -> match json.member event_name event with
-      | some (json.text value) -> prefix_array_matches
+      | some (json.text value) -> exact_array_matches
         (str.bytes (string.view value)) (str.bytes (string.view (json.encode prefixes)))
-        (str.len (string.view value))
       | _ -> false
+
+let exact_array_matches : bytes -> bytes -> bool :=
+  | value encoded -> quoted_prefix_found value encoded (slice.len value) (slice.len encoded - 1)
 
 let prefix_array_matches : bytes -> bytes -> u32 -> bool :=
   | value encoded width when width = 0 -> false
@@ -533,6 +657,30 @@ let number_after_ok : bytes -> u32 -> bool :=
     | _  -> false
   | _ _ -> false
 
+let tag_letters_match : ref json -> ref json -> u32 -> bool / alloc, fail oom, fail problem :=
+  | filter event code when code < 65 -> true
+  | filter event code -> match ascii_letter code with
+    | false -> tag_letters_match filter event (code - 1)
+    | true -> match tag_letter_match filter event (u8 code) with
+      | true -> tag_letters_match filter event (code - 1)
+      | false -> false
+
+let ascii_letter : u32 -> bool :=
+  | code -> (65 ≤ code ∧ code ≤ 90) ∨ (97 ≤ code ∧ code ≤ 122)
+
+let tag_letter_match : ref json -> ref json -> u8 -> bool / alloc, fail oom, fail problem :=
+  | filter event letter -> (
+    let room := arena 2;
+    let key := mut (vec.empty_in room ());
+    let name := mut (vec.empty_in room ());
+    let _ := vec.push (u8 35) key;
+    let _ := vec.push letter key;
+    let _ := vec.push letter name;
+    match (str.from_utf8 (vec.view key), str.from_utf8 (vec.view name)) with
+      | (ok key_text, ok name_text) -> tag_field_matches key_text name_text filter event
+      | _ -> false
+  )
+
 let tag_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter_name tag_name filter event -> match json.member filter_name filter with
     | none -> true
@@ -549,7 +697,7 @@ let tag_values_match : bytes -> bytes -> bytes -> bool :=
     | width -> tag_choices_scan choices tags key (width - 1)
 
 let tag_choices_scan : bytes -> bytes -> bytes -> u32 -> bool :=
-  | choices tags key at when at < slice.len choices ∧ byte_is choices at 34 -> match quote_after choices (at + 1) (slice.len choices - at - 1) with
+  | choices tags key at when at < slice.len choices ∧ byte_is choices at 34 -> match quote_after choices (at + 1) (slice.len choices - at - 1) false with
     | none -> false
     | some end_at ->
       tag_value_occurs tags key (slice.take (end_at - at - 1) (slice.drop (at + 1) choices)) (slice.len tags - 1)
@@ -559,12 +707,13 @@ let tag_choices_scan : bytes -> bytes -> bytes -> u32 -> bool :=
   | choices tags key at when at = 0 -> false
   | choices tags key at -> tag_choices_scan choices tags key (at - 1)
 
-let quote_after : bytes -> u32 -> u32 -> option u32 :=
-  | data _ left when left = 0 -> none
-  | data at left when at < slice.len data -> match data[at] with
-    | 34 -> some at
-    | _ -> quote_after data (at + 1) (left - 1)
-  | _ _ _ -> none
+let quote_after : bytes -> u32 -> u32 -> bool -> option u32 :=
+  | data _ left _ when left = 0 -> none
+  | data at left true when at < slice.len data -> quote_after data (at + 1) (left - 1) false
+  | data at left false when at < slice.len data ∧ byte_is data at 92 -> quote_after data (at + 1) (left - 1) true
+  | data at left false when at < slice.len data ∧ byte_is data at 34 -> some at
+  | data at left false when at < slice.len data -> quote_after data (at + 1) (left - 1) false
+  | _ _ _ _ -> none
 
 let tag_value_occurs : bytes -> bytes -> bytes -> u32 -> bool :=
   | tags key value at when at < slice.len tags ->
@@ -688,9 +837,20 @@ let json_object_end : bytes -> u32 -> u32 -> u32 -> bool -> bool -> option u32 :
   | _ _ _ _ _ _ -> none
 
 let send_eose :
-  ref tcp.stream -> string ->
+  ref tcp.stream -> ref string ->
     result () io_error / async, net, alloc, fail oom, diverge :=
-  | peer subscription -> send_text peer "[\"EOSE\",\"${subscription}\"]"
+  | peer subscription -> (
+    let prefix := str.bytes "[\"EOSE\",\"";
+    let suffix := str.bytes "]";
+    let length := slice.len prefix + str.len (string.view subscription) + slice.len suffix;
+    match write_event_header peer 129 length with
+      | err e -> err e
+      | ok _ -> match tcp.write peer prefix with
+        | err e -> err e
+        | ok _ -> match tcp.write peer (str.bytes (string.view subscription)) with
+          | err e -> err e
+          | ok _ -> tcp.write peer suffix
+  )
 
 let send_ok :
   ref tcp.stream -> bytes -> bool -> str ->
