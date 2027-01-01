@@ -27,13 +27,43 @@ let {pub} filters_are_valid : str -> bool / alloc, fail oom, fail problem :=
     | _ -> false
 
 let filter_objects_are_valid : ref (list json) -> bool :=
-  | cons (json.members _, later) -> filter_object_tail_is_valid later
+  | cons (filter, later) -> match filter with
+    | json.members _ -> filter_is_valid filter ∧ filter_object_tail_is_valid later
+    | _ -> false
   | _ -> false
 
 let filter_object_tail_is_valid : ref (list json) -> bool :=
   | nil -> true
-  | cons (json.members _, later) -> filter_object_tail_is_valid later
+  | cons (filter, later) -> match filter with
+    | json.members _ -> filter_is_valid filter ∧ filter_object_tail_is_valid later
+    | _ -> false
+
+let filter_is_valid : ref json -> bool :=
+  | filter -> exact_hex_field_is_valid "ids" filter
+      ∧ exact_hex_field_is_valid "authors" filter
+      ∧ exact_hex_field_is_valid "#e" filter
+      ∧ exact_hex_field_is_valid "#p" filter
+
+let exact_hex_field_is_valid : str -> ref json -> bool :=
+  | name filter -> match json.member name filter with
+    | none -> true
+    | some (json.items values) -> exact_hex_values_are_valid values
+    | _ -> false
+
+let exact_hex_values_are_valid : ref (list json) -> bool :=
+  | nil -> true
+  | cons (json.text value, later) -> decide_bool (str.len (string.view value) = 64)
+      ∧ exact_lower_hex_64 (str.bytes (string.view value)) 0
+      ∧ exact_hex_values_are_valid later
   | _ -> false
+
+let exact_lower_hex_64 : bytes -> u32 -> bool :=
+  | value at when at = 64 -> true
+  | value at when at < slice.len value ∧ at < 64 -> match value[at] with
+    | digit when 48 ≤ digit ∧ digit ≤ 57 -> exact_lower_hex_64 value (at + 1)
+    | letter when 97 ≤ letter ∧ letter ≤ 102 -> exact_lower_hex_64 value (at + 1)
+    | _ -> false
+  | _ _ -> false
 
 let max_filter_limit : str -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, fail problem :=
   | filters offset remaining current when remaining = 0 -> current
@@ -74,31 +104,24 @@ let {pub} raw_event_matches_any_filter : str -> str -> bool / alloc, fail oom, f
 
 let filters_match : ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter event ->
-    prefix_field_matches "ids" "id" filter event
-      ∧ prefix_field_matches "authors" "pubkey" filter event
+    exact_field_matches "ids" "id" filter event
+      ∧ exact_field_matches "authors" "pubkey" filter event
       ∧ number_array_field_matches "kinds" "kind" filter event
       ∧ bound_field_matches "since" "created_at" filter event true
       ∧ bound_field_matches "until" "created_at" filter event false
       ∧ tag_letters_match filter event 122
 
-let prefix_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+let exact_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter_name event_name filter event -> match json.member filter_name filter with
     | none -> true
     | some prefixes -> match json.member event_name event with
-      | some (json.text value) -> prefix_array_matches
+      | some (json.text value) -> exact_array_matches
         (str.bytes (string.view value))
         (str.bytes (string.view (json.encode prefixes)))
-        (str.len (string.view value))
       | _ -> false
 
 let exact_array_matches : bytes -> bytes -> bool :=
   | value encoded -> quoted_prefix_found value encoded (slice.len value) (slice.len encoded - 1)
-
-let prefix_array_matches : bytes -> bytes -> u32 -> bool :=
-  | value encoded width when width = 0 -> false
-  | value encoded width ->
-    quoted_prefix_found value encoded width (slice.len encoded - 1)
-      ∨ prefix_array_matches value encoded (width - 1)
 
 let quoted_prefix_found : bytes -> bytes -> u32 -> u32 -> bool :=
   | value encoded width at when at < slice.len encoded -> match at + width + 1 < slice.len encoded with
