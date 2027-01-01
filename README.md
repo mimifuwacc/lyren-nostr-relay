@@ -6,10 +6,12 @@ A Nostr relay implemented in Lyren.
 
 - `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and process-backed file I/O.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
+- `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
 - `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
+- `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `.config.lyr` declares the package graph.
 
 ## Build and run
@@ -50,15 +52,15 @@ persisted events are sent before `EOSE`. A `REQ` with an empty filter list,
 unsupported filter keys, malformed field values, or invalid exact identifier
 filters is rejected with `CLOSED`.
 
-WebSocket Ping frames receive Pong replies, and Close frames are echoed before
-the connection ends. A subscription stays active after `EOSE`, accepts matching
-new events posted over the same connection or another connected session, and can
-be cancelled with `CLOSE`. Each session has one writer that serializes command
-replies, control frames, and live events. Fragmented frames and non-IPv4 listener
-configuration remain incomplete.
+WebSocket Ping payloads are preserved as bytes in Pong replies, and Close frames
+are echoed before the connection ends. A subscription stays active after `EOSE`,
+accepts matching new events posted over the same connection or another connected
+session, and can be cancelled with `CLOSE`. Each session has one writer that
+serializes command replies, control frames, and live events. Fragmented frames
+and non-IPv4 listener configuration remain incomplete.
 
-The source passes `lyr check` and the protocol, crypto, filter, storage, and
-command suites. The current Lyren Coda backend fails to generate the full relay
+The source passes `lyr check` and the protocol, crypto, filter, storage, command,
+and WebSocket payload suites. The current Lyren Coda backend fails to generate the full relay
 binary for the Linux target with `unsupported expression`; the full runtime
 behavior has not yet been verified against a generated relay binary.
 

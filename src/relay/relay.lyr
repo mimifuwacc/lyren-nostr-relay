@@ -4,6 +4,7 @@ let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run)
+let env.package.src.relay.websocket_payload.(decode_control_payload, encode_control_payload)
 
 let env.core.(
   array.(slice, vec),
@@ -289,13 +290,25 @@ let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) 
         | err cause -> err cause
         | ok _ -> ok true
       | _ -> match cut "P" message with
-        | some ("", payload) -> match send_control peer 138 (str.bytes payload) with
-          | err cause -> err cause
-          | ok _ -> ok true
+        | some ("", payload) -> (
+          let control_room := arena 256;
+          let control := mut (vec.empty_in control_room ());
+          match decode_control_payload payload control with
+            | false -> ok true
+            | true -> match send_control peer 138 (vec.view control) with
+              | err cause -> err cause
+              | ok _ -> ok true
+        )
         | _ -> match cut "X" message with
-          | some ("", payload) -> match send_control peer 136 (str.bytes payload) with
-            | err cause -> err cause
-            | ok _ -> ok false
+          | some ("", payload) -> (
+            let control_room := arena 256;
+            let control := mut (vec.empty_in control_room ());
+            match decode_control_payload payload control with
+              | false -> ok false
+              | true -> match send_control peer 136 (vec.view control) with
+                | err cause -> err cause
+                | ok _ -> ok false
+          )
           | _ -> match cut "C" message with
             | some ("", command) -> match handle_writer_command peer subscriptions command with
               | err cause -> err cause
@@ -380,9 +393,13 @@ let receive_command :
       | _ when total ≤ vec.len frame -> (
         let frame := unmask frame start (total - start) 0 k0 k1 k2 k3;
         let payload := take (total - start) (drop start (vec.view frame));
-        match str.from_utf8 payload with
-          | err _ -> ok none
-          | ok text -> ok (some (websocket_message (opcode := opcode, payload := string.copy text)))
+        match opcode with
+          | 8 -> ok (some (websocket_message (opcode := opcode, payload := encode_control_payload payload)))
+          | 9 -> ok (some (websocket_message (opcode := opcode, payload := encode_control_payload payload)))
+          | 10 -> ok (some (websocket_message (opcode := opcode, payload := encode_control_payload payload)))
+          | _ -> match str.from_utf8 payload with
+            | err _ -> ok none
+            | ok text -> ok (some (websocket_message (opcode := opcode, payload := string.copy text)))
       )
       | _ -> ok none
 

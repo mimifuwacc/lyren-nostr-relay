@@ -1,0 +1,27 @@
+// Byte-safe encoding for WebSocket control payloads carried through text channels.
+let env.core.(array.(slice, vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut, provider), num.(u8, u32), option.(none, option, some), text.(bytes, str, string))
+let env.std.(encoding.hex.(encode, lower), vec, vec.(push))
+
+let {pub} encode_control_payload : bytes -> string / alloc, fail oom :=
+  | payload -> encode lower payload
+
+let {pub} decode_control_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | payload output -> match str.len payload & 1 with
+    | 0 -> decode_control_bytes (str.bytes payload) 0 (str.len payload) output
+    | _ -> false
+
+let decode_control_bytes : bytes -> u32 -> u32 -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | _ _ remaining _ when remaining = 0 -> true
+  | data at remaining output when remaining ≥ 2 ∧ at + 1 < slice.len data -> match (hex_digit data[at], hex_digit data[at + 1]) with
+    | (some high, some low) -> (
+      let _ := vec.push (high * 16 + low) output;
+      decode_control_bytes data (at + 2) (remaining - 2) output
+    )
+    | _ -> false
+  | _ _ _ _ -> false
+
+let hex_digit : u8 -> option u8 :=
+  | digit when 48 ≤ digit ∧ digit ≤ 57 -> some (digit - 48)
+  | letter when 65 ≤ letter ∧ letter ≤ 70 -> some (letter - 55)
+  | letter when 97 ≤ letter ∧ letter ≤ 102 -> some (letter - 87)
+  | _ -> none

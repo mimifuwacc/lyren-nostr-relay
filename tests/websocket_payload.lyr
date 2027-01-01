@@ -1,0 +1,63 @@
+// WebSocket control payloads must preserve arbitrary octets through text channels.
+let env.package.src.relay.websocket_payload.(decode_control_payload, encode_control_payload)
+let env.core.(array.(vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut), num.(u8, u32), option.(none, option, some), text.(str, string))
+let env.std.(testing.(expect, it, suite), vec, vec.(at, push, view))
+
+let main :=
+  | () -> with suite
+    with it "round trips NUL and non-UTF-8 control bytes"
+      expect "${control_payload_roundtrip ()}" "true"
+    with it "round trips the maximum control payload size"
+      expect "${maximum_control_payload_roundtrip ()}" "true"
+    with it "rejects odd-length hexadecimal"
+      expect "${invalid_control_payload "f"}" "true"
+    with it "rejects a non-hexadecimal pair"
+      expect "${invalid_control_payload "0g"}" "true"
+
+let control_payload_roundtrip : () -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> (
+    let room := arena 16;
+    let original := mut (vec.empty_in room ());
+    let _ := vec.push (u8 0) original;
+    let _ := vec.push (u8 128) original;
+    let _ := vec.push (u8 255) original;
+    let wire := encode_control_payload (vec.view original);
+    let decoded := mut (vec.empty_in room ());
+    match (
+      decode_control_payload (string.view wire) decoded,
+      vec.at 0 original, vec.at 1 original, vec.at 2 original,
+      vec.at 0 decoded, vec.at 1 decoded, vec.at 2 decoded, vec.at 3 decoded
+    ) with
+      | (true, some 0, some 128, some 255, some 0, some 128, some 255, none) -> true
+      | _ -> false
+  )
+
+let invalid_control_payload : str -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | wire -> (
+    let room := arena 16;
+    let decoded := mut (vec.empty_in room ());
+    match decode_control_payload wire decoded with
+      | false -> match vec.at 0 decoded with
+        | none -> true
+        | _ -> false
+      | true -> false
+  )
+
+let maximum_control_payload_roundtrip : () -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> (
+    let room := arena 512;
+    let original := mut (vec.empty_in room ());
+    let _ := push_zeros 125 original;
+    let wire := encode_control_payload (vec.view original);
+    let decoded := mut (vec.empty_in room ());
+    match (decode_control_payload (string.view wire) decoded, vec.at 0 decoded, vec.at 124 decoded, vec.at 125 decoded) with
+      | (true, some 0, some 0, none) -> true
+      | _ -> false
+  )
+
+let push_zeros : u32 -> mut (vec u8) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | count output when count = 0 -> ()
+  | count output -> (
+    let _ := vec.push (u8 0) output;
+    push_zeros (count - 1) output
+  )
