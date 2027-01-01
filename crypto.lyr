@@ -1,0 +1,59 @@
+// Cryptographic digest operations used by the WebSocket upgrade and Nostr event
+// verification. The binary digest stays in a process pipe and is returned as
+// base64 so it never has to pass through a UTF-8 text conversion.
+let env.core.(
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8),
+  result.(err, ok, result),
+  task.(async),
+  text.(bytes, string),
+)
+let env.std.(
+  encoding.base64,
+  encoding.base64.(form, into, problem, standard),
+  encoding.hex,
+  encoding.hex.(encode, lower),
+  host.(finished, io_error, tool, with_argument, with_input),
+  list.(cons, nil),
+  process,
+  vec,
+)
+
+let {pub} sha256_hex :
+  string -> result string io_error /
+    async, process, alloc, diverge, fail oom, fail problem :=
+  | text -> hash_hex "sha256" text
+
+let {pub} sha1_base64 :
+  string -> result string io_error / async, process, alloc, diverge, fail oom :=
+  | text -> hash_base64 "sha1" text
+
+let hash_hex :
+  string -> string -> result string io_error /
+    async, process, alloc, diverge, fail oom, fail problem :=
+  | algorithm text -> match hash_base64 algorithm text with
+    | err cause -> err cause
+    | ok encoded -> (
+      let room := arena 64;
+      let data := mut (vec.empty_in room ());
+      base64.into standard data (string.view encoded);
+      ok (hex.encode lower (vec.view data))
+    )
+
+let hash_base64 :
+  string -> string -> result string io_error / async, process, alloc, diverge, fail oom :=
+  | algorithm text -> (
+    let digest := tool "openssl"
+      |> with_argument "dgst"
+      |> with_argument "-${algorithm}"
+      |> with_argument "-binary"
+      |> with_input text;
+    let encoded := tool "openssl"
+      |> with_argument "base64"
+      |> with_argument "-A";
+    match process.pipe_output (cons (digest, cons (encoded, nil))) with
+      | err cause -> err cause
+      | ok done   -> ok done.text
+  )
