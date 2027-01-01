@@ -18,5 +18,6 @@ let relay         := binary (name := "relay", source := "src/relay/relay.lyr", d
 let crypto_vectors := suite (name := "crypto_vectors", source := "tests/crypto.lyr", deps := [sha1, sha256, schnorr])
 let protocol_vectors := suite (name := "protocol_vectors", source := "tests/protocol.lyr", deps := [protocol])
 let storage_vectors := suite (name := "storage_vectors", source := "tests/storage.lyr", deps := [storage])
+let filter_vectors := suite (name := "filter_vectors", source := "tests/filters.lyr", deps := [filters])
 
-let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, relay, crypto_vectors, protocol_vectors, storage_vectors], dialect := full)
+let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, relay, crypto_vectors, protocol_vectors, storage_vectors, filter_vectors], dialect := full)

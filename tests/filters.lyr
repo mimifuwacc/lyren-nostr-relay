@@ -1,0 +1,12 @@
+// NIP-01 REQ commands require one or more filter objects.
+let env.package.src.nostr.filters.(filters_are_valid)
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "accepts one or more object filters"
+      expect "${filters_are_valid "[{\"kinds\":[1]},{\"authors\":[]}]"}" "true"
+    with it "rejects an empty filter list"
+      expect "${filters_are_valid "[]"}" "false"
+    with it "rejects non-object filters"
+      expect "${filters_are_valid "[1]"}" "false"
