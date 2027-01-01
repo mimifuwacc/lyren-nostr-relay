@@ -25,7 +25,7 @@ let env.std.(
   text.(cut),
   text.rules.substrings.(first, found),
   vec,
-  vec.(at, push, reserve),
+  vec.(at, push, reserve, truncate),
 )
 
 let save_event : str -> result () io_error / async, process, alloc, fail oom :=
@@ -165,51 +165,58 @@ let websocket_session :
     result (
     ) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer -> (
-    let room  := arena 131072;
-    let frame := mut (vec.empty_in room ());
-    match receive_at_least peer frame 2 with
-      | 0 -> ok ()
-      | _ -> process_websocket_frame peer frame room
+    let frame_room := arena 131072;
+    let frame := mut (vec.empty_in frame_room ());
+    websocket_session_loop peer frame_room frame
   )
 
-let process_websocket_frame : ref tcp.stream -> mut (vec u8) -> provider ->
+let websocket_session_loop : ref tcp.stream -> provider -> mut (vec u8) ->
     result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | peer frame room when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok ()
+  | peer frame_room frame -> match receive_at_least peer frame 2 with
+    | 0 -> ok ()
+    | _ -> match process_websocket_frame peer frame frame_room with
+      | err e -> err e
+      | ok false -> ok ()
+      | ok true -> (
+        let _ := vec.truncate 0 frame;
+        websocket_session_loop peer frame_room frame
+      )
+
+let process_websocket_frame : ref tcp.stream -> mut (vec u8) -> provider ->
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer frame room when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok false
   | peer frame room when 2 ≤ vec.len frame -> match frame[1] & 127 with
     | 126 -> process_websocket_16 peer frame room
     | 127 -> process_websocket_64 peer frame room
     | length -> process_websocket_short peer frame room length
-  | _ _ _ -> ok ()
+  | _ _ _ -> ok false
 
 let process_websocket_16 : ref tcp.stream -> mut (vec u8) -> provider ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer frame room -> match receive_at_least peer frame 8 with
     | _ when 8 ≤ vec.len frame -> (
       let length := u32 frame[2] << 8 | u32 frame[3];
       continue_websocket_command peer frame room (8 + length) 8 (frame[0] & 15) frame[4] frame[5] frame[6] frame[7]
     )
-    | _ -> ok ()
+    | _ -> ok false
 
 let process_websocket_64 : ref tcp.stream -> mut (vec u8) -> provider ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer frame room when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
     let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
     continue_websocket_command peer frame room (14 + length) 14 (frame[0] & 15) frame[10] frame[11] frame[12] frame[13]
   )
-  | _ _ _ -> ok ()
+  | _ _ _ -> ok false
 
 let process_websocket_short : ref tcp.stream -> mut (vec u8) -> provider -> u8 ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer frame room length when 6 ≤ vec.len frame ->
     continue_websocket_command peer frame room (6 + u32 length) 6 (frame[0] & 15) frame[2] frame[3] frame[4] frame[5]
-  | _ _ _ _ -> ok ()
+  | _ _ _ _ -> ok false
 
 let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> provider -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | peer frame room total start opcode k0 k1 k2 k3 -> match receive_command peer frame room total start opcode k0 k1 k2 k3 with
-    | err e -> err e
-    | ok true -> websocket_session peer
-    | ok false -> ok ()
+    result bool io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | peer frame room total start opcode k0 k1 k2 k3 -> receive_command peer frame room total start opcode k0 k1 k2 k3
 
 let receive_at_least :
   ref tcp.stream -> mut (vec u8) -> u32 ->
