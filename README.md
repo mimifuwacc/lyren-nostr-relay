@@ -11,6 +11,7 @@ lyr run relay.lyr
 ```
 
 The relay listens on `127.0.0.1:8080` by default.
+The cryptographic helpers use `openssl` and `xxd` from `PATH`.
 
 ## Protocol support
 

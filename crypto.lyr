@@ -2,45 +2,65 @@
 // verification. The binary digest stays in a process pipe and is returned as
 // base64 so it never has to pass through a UTF-8 text conversion.
 let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
   effect.(diverge, fail),
-  failure.(oom),
-  mem.(alloc, arena, mut),
-  num.(u8),
+  failure.(oom, zero_divisor),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
   result.(err, ok, result),
   task.(async),
-  text.(bytes, string),
+  text.(str, string),
 )
+
 let env.std.(
-  encoding.base64,
-  encoding.base64.(form, into, problem, standard),
-  encoding.hex,
-  encoding.hex.(encode, lower),
+  cmp,
+  cmp.(equal, greater, less, texts),
   host.(finished, io_error, tool, with_argument, with_input),
   list.(cons, nil),
   process,
-  vec,
+  slice,
+  slice.(drop, take),
+  num.(base, hexadecimal),
+  num.big,
+  num.big.(big),
 )
 
 let {pub} sha256_hex :
-  string -> result string io_error /
-    async, process, alloc, diverge, fail oom, fail problem :=
+  string -> result string io_error / async, process, alloc, fail oom :=
   | text -> hash_hex "sha256" text
 
 let {pub} sha1_base64 :
   string -> result string io_error / async, process, alloc, diverge, fail oom :=
   | text -> hash_base64 "sha1" text
 
+// Check the canonical NIP-01 serialization, its event id, and the BIP-340
+// signature over that id. Canonicalization of the event fields is the caller's
+// responsibility; it must pass exactly [0, pubkey, created_at, kind, tags, content].
+let {pub} verify_event :
+  str -> str -> str -> string -> bool /
+    async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  | pubkey id signature canonical -> match sha256_hex canonical with
+    | err _ -> false
+    | ok actual -> match cmp.texts (string.view actual) id with
+      | equal -> verify_schnorr pubkey id signature
+      | _     -> false
+
 let hash_hex :
   string -> string -> result string io_error /
-    async, process, alloc, diverge, fail oom, fail problem :=
-  | algorithm text -> match hash_base64 algorithm text with
-    | err cause -> err cause
-    | ok encoded -> (
-      let room := arena 64;
-      let data := mut (vec.empty_in room ());
-      base64.into standard data (string.view encoded);
-      ok (hex.encode lower (vec.view data))
-    )
+    async, process, alloc, fail oom :=
+  | algorithm text -> (
+    let digest := tool "openssl"
+      |> with_argument "dgst"
+      |> with_argument "-${algorithm}"
+      |> with_input text;
+    match process.output digest with
+      | err cause -> err cause
+      | ok done   -> match digest_tail done.text with
+        | some hash -> ok hash
+        | none      -> ok ""
+  )
 
 let hash_base64 :
   string -> string -> result string io_error / async, process, alloc, diverge, fail oom :=
@@ -57,3 +77,223 @@ let hash_base64 :
       | err cause -> err cause
       | ok done   -> ok done.text
   )
+
+let digest_tail : string -> option string / alloc, fail oom :=
+  | text -> (
+    let data := str.bytes (string.view text);
+    let length := slice.len data;
+    match length < 65 with
+      | true  -> none
+      | false -> match str.from_utf8 (slice.take 64 (slice.drop (length - 65) data)) with
+        | ok hash -> some "${hash}"
+        | err _   -> none
+  )
+
+let sha256_hex_from_hex : string -> result string io_error /
+  async, process, alloc, diverge, fail oom :=
+  | input -> (
+    let decoded := tool "xxd"
+      |> with_argument "-r"
+      |> with_argument "-p"
+      |> with_input input;
+    let digest := tool "openssl"
+      |> with_argument "dgst"
+      |> with_argument "-sha256";
+    match process.pipe_output (cons (decoded, cons (digest, nil))) with
+      | err cause -> err cause
+      | ok done   -> match digest_tail done.text with
+        | some hash -> ok hash
+        | none      -> ok ""
+  )
+
+let point := (
+  x : big,
+  y : big,
+)
+
+// Verify a BIP-340 signature over a 32-byte message. The caller supplies
+// lowercase or uppercase hex; the NIP-01 parser is responsible for checking
+// the exact field lengths before calling this function.
+let {pub} verify_schnorr :
+  str -> str -> str -> bool /
+    async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  | public_key message signature -> (
+    let p := number "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
+    let n := number "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141";
+    let gx := number "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let gy := number "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8";
+    let x := number public_key;
+    let signed := number signature;
+    match (p, n, gx, gy, x, signed) with
+      | (some p, some n, some gx, some gy, some x, some signed) -> (
+        let two := big.of 2;
+        let one := big.of 1;
+        let split := big.over (big.doubled 256 one) signed;
+        let r := split.whole;
+        let s := split.rest;
+        match (big.order r p, big.order s n, big.order x p) with
+          | (less, less, less) -> verify_values p n gx gy x r s message
+          | _ -> false
+      )
+      | _ -> false
+  )
+
+let verify_values :
+  big -> big -> big -> big -> big -> big -> big -> str -> bool /
+    async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  | p n gx gy x r s message -> (
+    let seven := big.of 7;
+    let x2 := big.times (big.copy x) x;
+    let x3 := big.times (big.copy x) x2;
+    let cube := mod (big.copy p) x3;
+    let c := mod (big.copy p) (big.plus seven cube);
+    let p_plus_one := big.plus (big.copy p) (big.of 1);
+    let exponent := big.over (big.of 4) p_plus_one;
+    let root := power (big.copy p) exponent.whole (big.copy c);
+    let root2 := big.times (big.copy root) root;
+    match big.order (mod (big.copy p) root2) c with
+      | equal -> (
+        let y := even_y (big.copy p) root;
+        let q := point (x := big.copy x, y := y);
+        let g := point (x := gx, y := gy);
+        match sha256_hex "BIP0340/challenge" with
+          | err _ -> false
+          | ok tag_hash -> match sha256_hex_from_hex
+              "${tag_hash}${tag_hash}${public_hex (big.copy r)}${public_hex x}${message}" with
+            | err _ -> false
+            | ok challenge_text -> match number (string.view challenge_text) with
+              | none -> false
+              | some challenge -> (
+              let e := mod (big.copy n) challenge;
+              let e := match big.is_zero (big.copy e) with
+                | true  -> e
+                | false -> big.less e (big.copy n);
+              match (scalar_mul (big.copy p) s g, scalar_mul (big.copy p) e q) with
+                | (some left, some right) -> (
+                  let negative := negate (big.copy p) right;
+                  match point_add (big.copy p) left negative with
+                    | some (x := candidate_x, y := candidate_y) -> (
+                      let same_x := match big.order candidate_x r with
+                        | equal -> true
+                        | _     -> false;
+                      let even := is_even p candidate_y;
+                      same_x ∧ even
+                    )
+                    | none -> false
+                )
+                | (some (x := candidate_x, y := candidate_y), none) -> (
+                  let same_x := match big.order candidate_x r with
+                    | equal -> true
+                    | _     -> false;
+                  let even := is_even p candidate_y;
+                  same_x ∧ even
+                )
+                | _ -> false
+              )
+        )
+      | _ -> false
+  )
+
+let number : str -> option big / alloc, fail oom :=
+  | text -> match big.parse_in hexadecimal text with
+    | ok n  -> some n
+    | err _ -> none
+
+let mod : big -> big -> big / alloc, fail oom, fail zero_divisor :=
+  | divisor value -> (
+    let answer := big.over divisor value;
+    answer.rest
+  )
+
+let power : big -> big -> big -> big / alloc, fail oom, fail zero_divisor :=
+  | divisor exponent value -> match big.power_in divisor exponent value with
+    | some answer -> answer
+    | none        -> big.of 0
+
+let even_y : big -> big -> big / alloc, fail oom, fail zero_divisor :=
+  | p y -> match is_even (big.copy p) (big.copy y) with
+    | true  -> y
+    | false -> (
+      let complement := big.less y (big.copy p);
+      mod p complement
+    )
+
+let is_even : big -> big -> bool / alloc, fail oom, fail zero_divisor :=
+  | p y -> big.is_zero (mod (big.of 2) y)
+
+let public_hex : big -> string / alloc, diverge, fail oom :=
+  | value -> (
+    let shown := big.shown_in hexadecimal value;
+    let pad := 64 - str.len (string.view shown);
+    zeros pad "" |> append shown
+  )
+
+let zeros : u32 -> string -> string / alloc, diverge, fail oom :=
+  | 0 out -> out
+  | n out -> zeros (n - 1) "${out}0"
+
+let append : string -> string -> string / alloc, fail oom :=
+  | suffix prefix -> "${prefix}${suffix}"
+
+let point_add : big -> point -> point -> option point /
+  alloc, fail oom, fail zero_divisor :=
+  | p (x := x1, y := y1) (x := x2, y := y2) ->
+    match big.order x1 x2 with
+      | equal -> match big.order y1 y2 with
+        | equal -> point_double p (point (x := x1, y := y1))
+        | _     -> none
+      | _ -> (
+        let dy := mod (big.copy p) (big.less y2 y1);
+        let dx := mod (big.copy p) (big.less x2 x1);
+        let inverse := power (big.copy p) (big.less (big.of 2) p) dx;
+        let slope := mod (big.copy p) (big.times dy inverse);
+        let x3 := mod (big.copy p) (big.less (big.less x1 (big.times slope slope)) x2);
+        let y3 := mod p (big.less (big.times slope (big.less x3 x1)) y1);
+        some (point (x := x3, y := y3))
+      )
+
+let point_double : big -> point -> option point /
+  alloc, fail oom, fail zero_divisor :=
+  | p (x := x, y := y) when big.is_zero y -> none
+  | p (x := x, y := y) -> (
+    let numerator := mod (big.copy p) (big.times (big.of 3) (big.times x x));
+    let denominator := mod (big.copy p) (big.times (big.of 2) y);
+    let inverse := power (big.copy p) (big.less (big.of 2) p) denominator;
+    let slope := mod (big.copy p) (big.times numerator inverse);
+    let next_x := mod (big.copy p) (big.less (big.times (big.of 2) x) (big.times slope slope));
+    let next_y := mod p (big.less (big.times slope (big.less next_x x)) y);
+    some (point (x := next_x, y := next_y))
+  )
+
+let negate : big -> point -> point / alloc, fail oom, fail zero_divisor :=
+  | p (x := x, y := y) -> (
+    let complement := big.less y (big.copy p);
+    point (x := x, y := mod p complement)
+  )
+
+let scalar_mul : big -> big -> point -> option point /
+  alloc, fail oom, fail zero_divisor, diverge :=
+  | p scalar base -> multiply p scalar (some base) none
+
+let multiply : big -> big -> option point -> option point -> option point /
+  alloc, fail oom, fail zero_divisor, diverge :=
+  | p scalar base accumulated when big.is_zero scalar -> accumulated
+  | p scalar base accumulated -> (
+    let split := big.over (big.of 2) scalar;
+    let base_again := copy_option base;
+    let doubled := match base with
+      | none       -> none
+      | some prior -> point_double (big.copy p) prior;
+    let next := match big.is_zero split.rest with
+      | true -> accumulated
+      | false -> match accumulated with
+        | none -> base_again
+        | some left -> match base_again with
+          | none       -> some left
+          | some right -> point_add (big.copy p) left right;
+    multiply p split.whole doubled next
+  )
+
+let copy_option : ref (option point) -> option point / alloc, fail oom :=
+  | none -> none
+  | some (x := x, y := y) -> some (point (x := big.copy x, y := big.copy y))
