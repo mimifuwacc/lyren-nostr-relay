@@ -33,7 +33,7 @@ let env.std.(
 )
 
 let subscription := (id : string, filters : string)
-let websocket_message := (opcode : u8, payload : string)
+let websocket_message := (opcode : u8, fin : bool, payload : string)
 let websocket_action := (continue_reading : bool, graceful_close : bool)
 
 let save_event : str -> bytes -> result bool io_error / async, process, alloc, fail oom :=
@@ -209,7 +209,8 @@ let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
     let writer_room := arena 1048576
     let writer := spawn (future (websocket_writer_start peer receiver writer_room))
     let frame := mut (vec.empty_in room ())
-    let incoming := websocket_reader publisher peer outgoing room frame
+    let fragments := mut (vec.empty_in room ())
+    let incoming := websocket_reader publisher peer outgoing room frame 0 fragments
     let _ := close outgoing
     let writing := match incoming with
       | ok true -> writer.await
@@ -229,16 +230,64 @@ let websocket_writer_start : ref tcp.stream -> line -> provider -> result () io_
     websocket_writer peer receiver room subscriptions
   )
 
-let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8) ->
+let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) ->
     result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer outgoing room frame -> match read_websocket_frame peer frame with
+  | publisher peer outgoing room frame fragment_opcode fragments -> match read_websocket_frame peer frame with
     | err cause -> err cause
     | ok none -> ok false
-    | ok (some message) -> match process_websocket_message publisher outgoing room message with
+    | ok (some message) -> match message.opcode with
+      | 8 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
+      | 9 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
+      | 10 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
+      | 1 when fragment_opcode = 0 -> read_data_message publisher peer outgoing room frame 1 fragments message
+      | 2 when fragment_opcode = 0 -> ok false
+      | 0 when fragment_opcode > 0 -> read_continuation_message publisher peer outgoing room frame fragment_opcode fragments message
+      | _ -> ok false
+
+let read_control_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragment_opcode fragments message -> match process_websocket_message publisher outgoing room message with
+    | err cause -> err cause
+    | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
+      let _ := vec.truncate 0 frame;
+      websocket_reader publisher peer outgoing room frame fragment_opcode fragments
+    )
+    | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
+
+let read_data_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
+    | false -> ok false
+    | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
+    | true -> (
+      let _ := vec.truncate 0 frame;
+      websocket_reader publisher peer outgoing room frame opcode fragments
+    )
+
+let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragment_opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
+    | false -> ok false
+    | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
+    | true -> (
+      let _ := vec.truncate 0 frame;
+      websocket_reader publisher peer outgoing room frame fragment_opcode fragments
+    )
+
+let append_fragment_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | payload fragments when vec.len fragments + div (str.len payload) 2 ≤ 131072 -> decode_control_payload payload fragments
+  | _ _ -> false
+
+let finish_text_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> mut (vec u8) ->
+    result bool io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragments -> match str.from_utf8 (vec.view fragments) with
+    | err _ -> ok false
+    | ok text -> match process_websocket_message publisher outgoing room (websocket_message (opcode := 1, fin := true, payload := string.copy text)) with
       | err cause -> err cause
       | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
         let _ := vec.truncate 0 frame;
-        websocket_reader publisher peer outgoing room frame
+        let _ := vec.truncate 0 fragments;
+        websocket_reader publisher peer outgoing room frame 0 fragments
       )
       | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
 
@@ -347,7 +396,9 @@ let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
   | peer frame -> match receive_at_least peer frame 8 with
     | _ when 8 ≤ vec.len frame -> (
       let length := u32 frame[2] << 8 | u32 frame[3];
-      continue_websocket_command peer frame (8 + length) 8 (frame[0] & 15) frame[4] frame[5] frame[6] frame[7]
+      match length with
+        | _ when length < 126 -> ok none
+        | _ -> continue_websocket_command peer frame (8 + length) 8 (frame[0] & 15) (frame[0] & 128 > 0) frame[4] frame[5] frame[6] frame[7]
     )
     | _ -> ok none
 
@@ -355,19 +406,21 @@ let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
     result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer frame when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
     let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
-    continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) frame[10] frame[11] frame[12] frame[13]
+    match length with
+      | _ when 65536 ≤ length ∧ length ≤ 131058 -> continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) (frame[0] & 128 > 0) frame[10] frame[11] frame[12] frame[13]
+      | _ -> ok none
   )
   | _ _ -> ok none
 
 let process_websocket_short : ref tcp.stream -> mut (vec u8) -> u8 ->
     result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame length when 6 ≤ vec.len frame ->
-    continue_websocket_command peer frame (6 + u32 length) 6 (frame[0] & 15) frame[2] frame[3] frame[4] frame[5]
+    continue_websocket_command peer frame (6 + u32 length) 6 (frame[0] & 15) (frame[0] & 128 > 0) frame[2] frame[3] frame[4] frame[5]
   | _ _ _ -> ok none
 
-let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
+let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
     result (option websocket_message) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame total start opcode k0 k1 k2 k3 -> receive_command peer frame total start opcode k0 k1 k2 k3
+  | peer frame total start opcode fin k0 k1 k2 k3 -> receive_command peer frame total start opcode fin k0 k1 k2 k3
 
 let receive_at_least :
   ref tcp.stream -> mut (vec u8) -> u32 ->
@@ -379,18 +432,22 @@ let receive_at_least :
     | ok _  -> receive_at_least peer frame total
 
 let receive_command :
-  ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
+  ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
     result (option websocket_message) io_error / async, net, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame total start opcode k0 k1 k2 k3 when total > 131072 -> ok none
-  | peer frame total start opcode k0 k1 k2 k3
+  | peer frame total start opcode fin k0 k1 k2 k3 when total > 131072 -> ok none
+  | peer frame total start opcode fin k0 k1 k2 k3
       when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> ok none
-  | peer frame total start opcode k0 k1 k2 k3
+  | peer frame total start opcode fin k0 k1 k2 k3
       when 1 ≤ vec.len frame ∧ frame[0] & 128 = 0 -> ok none
-  | peer frame total start opcode k0 k1 k2 k3
+  | peer frame total start opcode fin k0 k1 k2 k3
+      when opcode > 10 ∨ (2 < opcode ∧ opcode < 8) -> ok none
+  | peer frame total start opcode fin k0 k1 k2 k3
+      when opcode ≥ 8 ∧ fin = false -> ok none
+  | peer frame total start opcode fin k0 k1 k2 k3
       when opcode ≥ 8 ∧ total - start > 125 -> ok none
-  | peer frame total start opcode k0 k1 k2 k3
+  | peer frame total start opcode fin k0 k1 k2 k3
       when opcode = 8 ∧ total - start = 1 -> ok none
-  | peer frame total start opcode k0 k1 k2 k3 -> match reserve total frame with
+  | peer frame total start opcode fin k0 k1 k2 k3 -> match reserve total frame with
     | err _ -> ok none
     | ok _  -> match receive_at_least peer frame total with
       | 0 -> ok none
@@ -398,12 +455,13 @@ let receive_command :
         let frame := unmask frame start (total - start) 0 k0 k1 k2 k3;
         let payload := take (total - start) (drop start (vec.view frame));
         match opcode with
-          | 8 -> ok (some (websocket_message (opcode := opcode, payload := encode_control_payload payload)))
-          | 9 -> ok (some (websocket_message (opcode := opcode, payload := encode_control_payload payload)))
-          | 10 -> ok (some (websocket_message (opcode := opcode, payload := encode_control_payload payload)))
-          | _ -> match str.from_utf8 payload with
-            | err _ -> ok none
-            | ok text -> ok (some (websocket_message (opcode := opcode, payload := string.copy text)))
+          | 0 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
+          | 1 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
+          | 2 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
+          | 8 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
+          | 9 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
+          | 10 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
+          | _ -> ok none
       )
       | _ -> ok none
 

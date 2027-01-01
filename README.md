@@ -58,8 +58,9 @@ WebSocket Ping payloads are preserved as bytes in Pong replies, and Close frames
 are echoed before the connection ends. A subscription stays active after `EOSE`,
 accepts matching new events posted over the same connection or another connected
 session, and can be cancelled with `CLOSE`. Each session has one writer that
-serializes command replies, control frames, and live events. Fragmented frames
-and non-IPv4 listener configuration remain incomplete.
+serializes command replies, control frames, and live events. Fragmented text
+messages are assembled before UTF-8 validation, and Ping frames may be handled
+between fragments. Non-IPv4 listener configuration remains incomplete.
 
 The source passes `lyr check` and the protocol, crypto, filter, storage, command,
 and WebSocket payload suites. The current Lyren Coda backend fails to generate the full relay
