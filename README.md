@@ -32,12 +32,14 @@ The server serves NIP-11 relay information, responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
 and `CLOSE` messages. It checks event IDs against the canonical NIP-01
 serialization, verifies BIP-340 signatures, and persists accepted events
-before sending `OK`. Rejected events with a readable event ID receive an `OK`
-response with `false` and a rejection reason.
+before sending `OK`. Duplicate persistent events are acknowledged without
+being appended again. Rejected events with a readable event ID receive an
+`OK` response with `false` and a rejection reason.
 
 `REQ` accepts one or more filter objects. It supports `ids`, `authors`,
 `kinds`, `since`, `until`, every single-letter tag filter (`#a` through `#z`
-and uppercase letters), and `limit`. Fields within each filter use AND
+and uppercase letters), and `limit`. `ids` and `authors` values may be
+prefixes. Fields within each filter use AND
 semantics, array values use OR semantics, and multiple filter objects use OR
 semantics. Results are ordered newest first, with event ID as the tie-breaker.
 Replaceable events are reduced to the latest event per replacement key, and
