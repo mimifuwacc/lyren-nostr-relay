@@ -432,41 +432,39 @@ let handle_request :
       | err _ -> send_eose peer subscription
       | ok data -> with (alloc room) (
         let filter_text := string.view filters;
-        let found := collect_events room filter_text data 0 (str.len (string.view data)) nil;
+        let found := collect_events room data 0 (str.len (string.view data)) nil;
         let ordered := list.sort stored_order found;
         let latest := retain_replaceable ordered nil;
-        match send_stored_events peer subscription latest (filter_limit filter_text) with
+        match send_stored_events peer subscription filter_text latest (filter_limit filter_text) with
           | err e -> err e
           | ok _  -> send_eose peer subscription
       )
 
 let collect_events :
-  provider -> str -> ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
-  | room filters source offset remaining stored when remaining = 0 -> stored
-  | room filters source offset remaining stored -> with (alloc room) (
+  provider -> ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
+  | room source offset remaining stored when remaining = 0 -> stored
+  | room source offset remaining stored -> with (alloc room) (
     let tail := slice.drop offset (str.bytes (string.view source));
     match first (str.bytes "\n") tail with
       | found line_length -> match str.from_utf8 (slice.take line_length tail) with
-        | err _ -> collect_events room filters source (offset + line_length + 1) (remaining - 1) stored
-        | ok line -> match matching_event filters line with
-          | none -> collect_events room filters source (offset + line_length + 1) (remaining - 1) stored
+        | err _ -> collect_events room source (offset + line_length + 1) (remaining - 1) stored
+        | ok line -> match stored_event_from_line line with
+          | none -> collect_events room source (offset + line_length + 1) (remaining - 1) stored
           | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
-            collect_events room filters source (offset + line_length + 1) (remaining - 1)
+            collect_events room source (offset + line_length + 1) (remaining - 1)
               (cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored))
       | _ -> match str.from_utf8 tail with
         | err _ -> stored
-        | ok line -> match matching_event filters line with
+        | ok line -> match stored_event_from_line line with
           | none -> stored
           | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
             cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
   )
 
-let matching_event : str -> str -> option (str, str, i64, string, i64, str) / alloc, fail oom, fail problem :=
-  | filters line -> (
+let stored_event_from_line : str -> option (str, str, i64, string, i64, str) / alloc, fail oom, fail problem :=
+  | line -> (
     let event := json.parse line;
-    match event_matches_any_filter filters event 0 (str.len filters) with
-      | false -> none
-      | true -> match (
+    match (
         json.member "created_at" event,
         json.member "kind" event,
         d_tag event,
@@ -524,15 +522,18 @@ let has_replaceable_key : i64 -> str -> str -> ref (list stored_event) -> bool :
       ∨ has_replaceable_key kind pubkey d rest
 
 let send_stored_events :
-  ref tcp.stream -> ref string -> list stored_event -> u32 ->
-    result () io_error / async, net, alloc, fail oom, diverge :=
-  | peer subscription _ remaining when remaining = 0 -> ok ()
-  | peer subscription nil _ -> ok ()
-  | peer subscription (cons (stored, later)) remaining -> match send_event_line peer subscription (
-    stored.raw
-  ) with
-    | err e -> err e
-    | ok _  -> send_stored_events peer subscription later (remaining - 1)
+  ref tcp.stream -> ref string -> str -> list stored_event -> u32 ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | peer subscription _ _ remaining when remaining = 0 -> ok ()
+  | peer subscription _ nil _ -> ok ()
+  | peer subscription filters (cons (stored, later)) remaining -> (
+    let event := json.parse stored.raw;
+    match event_matches_any_filter filters event 0 (str.len filters) with
+      | false -> send_stored_events peer subscription filters later remaining
+      | true -> match send_event_line peer subscription stored.raw with
+        | err e -> err e
+        | ok _  -> send_stored_events peer subscription filters later (remaining - 1)
+  )
 
 let request_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
   | payload -> (
