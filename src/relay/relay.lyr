@@ -19,7 +19,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
-  channel.(held, line, pair, receive),
+  channel.(close, held, line, pair, receive),
   encoding.json, encoding.json.(json, problem),
   list, list.(cons, list, nil, reverse),
   host.(finished, io_error, tool, with_argument, with_input),
@@ -193,8 +193,16 @@ let websocket_session :
   | publisher peer -> match pair () with
     | err cause -> err cause
     | ok (updates, receiver) -> match register (ref publisher) updates with
-      | err cause -> err cause
-      | ok _ -> websocket_session_ready publisher peer receiver
+      | err cause -> (
+        let _ := close updates;
+        let _ := close receiver;
+        err cause
+      )
+      | ok _ -> (
+        let outcome := websocket_session_ready publisher peer receiver;
+        let _ := close receiver;
+        outcome
+      )
 
 let websocket_session_ready : line -> ref tcp.stream -> line ->
     result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
