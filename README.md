@@ -2,7 +2,7 @@
 
 A Nostr relay implementation in Lyren.
 
-## Run
+## Build and run
 
 Install the Lyren toolchain and build the relay package:
 
@@ -11,21 +11,26 @@ lyr build //package:relay
 lyr run --bin relay
 ```
 
-The server listens on `127.0.0.1:8080`. Event ID and BIP-340 verification use
-`openssl` and `xxd` from `PATH`. Accepted events are appended to
-`.data/relay-events.jsonl` in the working directory.
+The server listens on `127.0.0.1:8080` and accepts up to four concurrent
+connections. Event ID hashing and WebSocket accept digests use `openssl`;
+hexadecimal input handling also uses `xxd`. Both tools must be on `PATH`.
+Accepted events are appended to `.data/relay-events.jsonl` in the working
+directory.
 
 ## Protocol support
 
 The server serves NIP-11 relay information, responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
-and `CLOSE` messages. Published events are parsed, checked against their
-canonical NIP-01 event ID, verified with BIP-340, and persisted before an
-`OK` response is sent. `REQ` supports one filter object with `ids`, `authors`, `kinds`, `since`,
-`until`, and `limit`, then replays matching persisted events before
-sending `EOSE`. Filters combine their fields with AND semantics, and values
-within an array match with OR semantics.
+and `CLOSE` messages. It checks event IDs against the canonical NIP-01
+serialization, verifies BIP-340 signatures, and persists accepted events
+before sending `OK`.
 
-The relay is still being expanded. Multiple filter objects in one `REQ`, live
-subscription updates and cancellation, concurrent clients, and full WebSocket
-control-frame handling remain incomplete.
+`REQ` accepts one or more filter objects. It supports `ids`, `authors`,
+`kinds`, `since`, `until`, `#e`, `#p`, and `limit`. Fields within each filter
+use AND semantics, array values use OR semantics, and multiple filter objects
+use OR semantics. Matching persisted events are sent before `EOSE`.
+
+WebSocket Ping frames receive Pong replies, and Close frames are echoed before
+the connection ends. Live subscription updates after `EOSE`, subscription
+cancellation state, frame fragmentation, and non-IPv4 listener configuration
+remain incomplete.

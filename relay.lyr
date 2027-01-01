@@ -11,7 +11,7 @@ let env.core.(
   num.(i64, u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
-  task.(async),
+  task.(async, future, scope, spawn),
   text.(bytes, str, string),
 )
 let env.std.(
@@ -29,10 +29,25 @@ let main :=
   | () -> tcp.listen "127.0.0.1" 8080 serve
 
 let serve :
-  ref tcp.listener -> u32 / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  ref tcp.listener -> u32 / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | at -> (
+    with scope 4
+      let a := spawn (future (worker at))
+      let b := spawn (future (worker at))
+      let c := spawn (future (worker at))
+      let d := spawn (future (worker at))
+      let _ := a.await
+      let _ := b.await
+      let _ := c.await
+      let _ := d.await
+      0
+  )
+
+let worker :
+  ref tcp.listener -> () / async, net, process, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | at -> match tcp.accept at answer with
-    | ok _  -> serve at
-    | err _ -> 0
+    | ok _  -> worker at
+    | err _ -> ()
 
 let answer :
   ref tcp.stream ->
@@ -131,24 +146,27 @@ let websocket_session :
             let length := u32 frame[2] << 8 | u32 frame[3];
             match receive_command peer frame room (
               8 + length
-            ) 8 frame[4] frame[5] frame[6] frame[7] with
+            ) 8 (frame[0] & 15) frame[4] frame[5] frame[6] frame[7] with
               | err e -> err e
-              | ok _  -> websocket_session peer
+              | ok true -> websocket_session peer
+              | ok false -> ok ()
           )
           | _                        -> ok ()
         | 127 when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
           let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
-          match receive_command peer frame room (14 + length) 14 frame[10] frame[11] frame[12] frame[13] with
+          match receive_command peer frame room (14 + length) 14 (frame[0] & 15) frame[10] frame[11] frame[12] frame[13] with
             | err e -> err e
-            | ok _  -> websocket_session peer
+            | ok true -> websocket_session peer
+            | ok false -> ok ()
         )
         | 127 -> ok ()
         | length when 6 ≤ vec.len frame ->
           match receive_command peer frame room (
             6 + u32 length
-          ) 6 frame[2] frame[3] frame[4] frame[5] with
+          ) 6 (frame[0] & 15) frame[2] frame[3] frame[4] frame[5] with
             | err e -> err e
-            | ok _  -> websocket_session peer
+            | ok true -> websocket_session peer
+            | ok false -> ok ()
         | _                             -> ok ()
       | _                        -> ok ()
   )
@@ -163,20 +181,31 @@ let receive_at_least :
     | ok _  -> receive_at_least peer frame total
 
 let receive_command :
-  ref tcp.stream -> mut (vec u8) -> provider -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 ->
-    result (
-    ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame room total start k0 k1 k2 k3 -> match reserve total frame with
-    | err _ -> ok ()
+  ref tcp.stream -> mut (vec u8) -> provider -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
+    result bool io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | peer frame room total start opcode k0 k1 k2 k3 -> match reserve total frame with
+    | err _ -> ok true
     | ok _  -> match receive_at_least peer frame total with
-      | 0 -> ok ()
+      | 0 -> ok false
       | _ when total ≤ vec.len frame -> (
         let frame := unmask frame start (total - start) 0 k0 k1 k2 k3;
-        match with (alloc room) (str.from_utf8 (take (total - start) (drop start (vec.view frame)))) with
-          | err _ -> ok ()
-          | ok payload -> handle_command peer room payload
+        let payload := take (total - start) (drop start (vec.view frame));
+        match opcode with
+          | 8 -> match send_control peer 136 payload with
+            | err e -> err e
+            | ok _  -> ok false
+          | 9 -> match send_control peer 138 payload with
+            | err e -> err e
+            | ok _  -> ok true
+          | 10 -> ok true
+          | 1 -> match with (alloc room) (str.from_utf8 payload) with
+            | err _ -> ok true
+            | ok text -> match handle_command peer room text with
+              | err e -> err e
+              | ok _  -> ok true
+          | _ -> ok false
       )
-      | _                            -> ok ()
+      | _                            -> ok false
 
 let unmask :
   mut (vec u8) -> u32 -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 ->
@@ -219,7 +248,7 @@ let handle_event :
     ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer _ payload -> (
     let room := arena 131072;
-    match event_span payload with
+    match event_span (str.bytes payload) with
     | none -> send_notice peer "malformed event JSON"
     | some (start, end_at) -> (
       let part := take (end_at - start) (drop start (str.bytes payload));
@@ -248,16 +277,40 @@ let validate_event :
   )
 
 let event_id : str -> option bytes :=
-  | raw -> match cut "\"id\"" raw with
+  | raw -> event_id_after raw (str.len raw)
+
+let event_id_after : str -> u32 -> option bytes :=
+  | raw left when left = 0 -> none
+  | raw left -> match cut "\"id\"" raw with
     | none -> none
-    | some (_, after_name) -> match cut ":" after_name with
-      | none -> none
-      | some (_, after_colon) -> (
-        let data := str.bytes after_colon;
-        match quoted_id_start data (skip_json_space data 0) with
+    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> event_id_colon after_name
+      | some 44 -> event_id_colon after_name
+      | _ -> event_id_after after_name (left - 1)
+
+let event_id_colon : str -> option bytes :=
+  | after_name -> (
+    let data := str.bytes after_name;
+    let at := skip_json_space data 0;
+    match byte_is data at 58 with
+      | false -> none
+      | true -> (
+        let value_at := skip_json_space data (at + 1);
+        match quoted_id_start data value_at with
           | none -> none
-          | some at -> some (slice.take 64 (slice.drop (at + 1) data))
+          | some start -> some (slice.take 64 (slice.drop (start + 1) data))
       )
+  )
+
+let last_nonspace : bytes -> u32 -> option u8 :=
+  | data at when at = 0 -> none
+  | data at when 0 < at ∧ at - 1 < slice.len data -> match data[at - 1] with
+    | 32 -> last_nonspace data (at - 1)
+    | 9 -> last_nonspace data (at - 1)
+    | 10 -> last_nonspace data (at - 1)
+    | 13 -> last_nonspace data (at - 1)
+    | byte -> some byte
+  | _ _ -> none
 
 let quoted_id_start : bytes -> u32 -> option u32 :=
   | data at when at < slice.len data -> match data[at] with
@@ -296,10 +349,9 @@ let handle_request :
   | peer room payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
     | some (subscription, filter_text) ->
-      let filter := json.parse filter_text
       match load_events () with
         | err _   -> send_eose peer "${subscription}"
-        | ok data -> match send_event_lines peer subscription filter (filter_limit filter) (string.view data) with
+        | ok data -> match send_event_lines peer subscription filter_text (filter_limit filter_text) (string.view data) with
           | err e -> err e
           | ok _  -> send_eose peer "${subscription}"
 
@@ -308,25 +360,23 @@ let request_parts : str -> option (string, str) / alloc, fail oom :=
     | none -> none
     | some (_, after_name) -> match cut "\"" after_name with
       | none -> none
-      | some (id, rest) -> match event_span rest with
+      | some (id, rest) -> match event_span (str.bytes rest) with
         | none -> none
         | some (start, end_at) -> match str.from_utf8 (
           take (end_at - start) (drop start (str.bytes rest))
         ) with
           | err _ -> none
-          | ok filters -> match first (str.bytes ",") (drop end_at (str.bytes rest)) with
-            | found _ -> none
-            | _       -> some ("${id}", filters)
+          | ok _  -> some ("${id}", rest)
 
 let send_event_lines :
-  ref tcp.stream -> ref string -> ref json -> u32 -> str ->
+  ref tcp.stream -> ref string -> str -> u32 -> str ->
     result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
   | peer subscription filters remaining text when remaining = 0 -> ok ()
   | peer subscription filters remaining text -> match cut "\n" text with
     | some (line, rest) when str.len line = 0 -> send_event_lines peer subscription filters remaining rest
     | some (line, rest) ->
       let event := json.parse line
-      match filters_match filters event with
+      match event_matches_any_filter filters event 0 (str.len filters) with
         | false -> send_event_lines peer subscription filters remaining rest
         | true -> match send_event_line peer subscription line with
           | err e -> err e
@@ -334,25 +384,48 @@ let send_event_lines :
     | none when str.len text = 0 -> ok ()
     | none ->
       let event := json.parse text
-      match filters_match filters event with
+      match event_matches_any_filter filters event 0 (str.len filters) with
         | false -> ok ()
         | true  -> send_event_line peer subscription text
 
-let filter_limit : ref json -> u32 :=
-  | filter -> match json.member "limit" filter with
-    | some (json.whole amount) when 0 ≤ amount ∧ amount < 4294967296 -> u32 amount
-    | none -> 4294967295
-    | _ -> 0
+let filter_limit : str -> u32 / alloc, fail oom, fail problem :=
+  | filters -> match event_span (str.bytes filters) with
+    | none -> 0
+    | some (start, end_at) -> match str.from_utf8 (
+      take (end_at - start) (drop start (str.bytes filters))
+    ) with
+      | err _ -> 0
+      | ok source -> match json.member "limit" (json.parse source) with
+        | some (json.whole amount) when 0 ≤ amount ∧ amount < 4294967296 -> u32 amount
+        | none -> 4294967295
+        | _ -> 0
 
-let filters_match : ref json -> ref json -> bool / alloc, fail oom :=
+let event_matches_any_filter : str -> ref json -> u32 -> u32 -> bool / alloc, fail oom, fail problem :=
+  | filters event offset remaining when remaining = 0 -> false
+  | filters event offset remaining -> (
+    let data := slice.drop offset (str.bytes filters);
+    match event_span data with
+      | none -> false
+      | some (start, end_at) -> match str.from_utf8 (
+        take (end_at - start) (drop start data)
+      ) with
+        | err _ -> false
+        | ok source -> match filters_match (json.parse source) event with
+          | true -> true
+          | false -> event_matches_any_filter filters event (offset + end_at) (remaining - 1)
+  )
+
+let filters_match : ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter event ->
     prefix_field_matches "ids" "id" filter event
       ∧ prefix_field_matches "authors" "pubkey" filter event
       ∧ number_array_field_matches "kinds" "kind" filter event
       ∧ bound_field_matches "since" "created_at" filter event true
       ∧ bound_field_matches "until" "created_at" filter event false
+      ∧ tag_field_matches "#e" "e" filter event
+      ∧ tag_field_matches "#p" "p" filter event
 
-let prefix_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom :=
+let prefix_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter_name event_name filter event -> match json.member filter_name filter with
     | none -> true
     | some prefixes -> match json.member event_name event with
@@ -394,7 +467,7 @@ let bytes_equal_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     decide_bool (left[a] = right[b]) ∧ bytes_equal_at left right (a + 1) (b + 1) (left_count - 1)
   | _ _ _ _ _ -> false
 
-let number_array_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom :=
+let number_array_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
   | filter_name event_name filter event -> match json.member filter_name filter with
     | none -> true
     | some values -> match json.member event_name event with
@@ -442,6 +515,61 @@ let number_after_ok : bytes -> u32 -> bool :=
     | _  -> false
   | _ _ -> false
 
+let tag_field_matches : str -> str -> ref json -> ref json -> bool / alloc, fail oom, fail problem :=
+  | filter_name tag_name filter event -> match json.member filter_name filter with
+    | none -> true
+    | some choices -> match json.member "tags" event with
+      | none -> false
+      | some tags -> tag_values_match
+        (str.bytes (string.view (json.encode choices)))
+        (str.bytes (string.view (json.encode tags)))
+        (str.bytes tag_name)
+
+let tag_values_match : bytes -> bytes -> bytes -> bool :=
+  | choices tags key -> match slice.len choices with
+    | 0 -> false
+    | width -> tag_choices_scan choices tags key (width - 1)
+
+let tag_choices_scan : bytes -> bytes -> bytes -> u32 -> bool :=
+  | choices tags key at when at < slice.len choices ∧ byte_is choices at 34 -> match quote_after choices (at + 1) (slice.len choices - at - 1) with
+    | none -> false
+    | some end_at ->
+      tag_value_occurs tags key (slice.take (end_at - at - 1) (slice.drop (at + 1) choices)) (slice.len tags - 1)
+        ∨ match at with
+          | 0 -> false
+          | _ -> tag_choices_scan choices tags key (at - 1)
+  | choices tags key at when at = 0 -> false
+  | choices tags key at -> tag_choices_scan choices tags key (at - 1)
+
+let quote_after : bytes -> u32 -> u32 -> option u32 :=
+  | data _ left when left = 0 -> none
+  | data at left when at < slice.len data -> match data[at] with
+    | 34 -> some at
+    | _ -> quote_after data (at + 1) (left - 1)
+  | _ _ _ -> none
+
+let tag_value_occurs : bytes -> bytes -> bytes -> u32 -> bool :=
+  | tags key value at when at < slice.len tags ->
+    (byte_is tags at 34 ∧ tag_pair_at tags key value at)
+      ∨ match at with
+        | 0 -> false
+        | _ -> tag_value_occurs tags key value (at - 1)
+  | _ _ _ _ -> false
+
+let tag_pair_at : bytes -> bytes -> bytes -> u32 -> bool :=
+  | tags key value at ->
+    byte_is tags at 34
+      ∧ bytes_equal_at key tags 0 (at + 1) (slice.len key)
+      ∧ byte_is tags (at + slice.len key + 1) 34
+      ∧ byte_is tags (at + slice.len key + 2) 44
+      ∧ byte_is tags (at + slice.len key + 3) 34
+      ∧ bytes_equal_at value tags 0 (at + slice.len key + 4) (slice.len value)
+      ∧ byte_is tags (at + slice.len key + slice.len value + 4) 34
+
+let byte_is : bytes -> u32 -> u8 -> bool :=
+  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
+  | _ _ _ -> false
+
 let bound_field_matches : str -> str -> ref json -> ref json -> bool -> bool :=
   | filter_name event_name filter event lower -> match (
     json.member filter_name filter,
@@ -460,7 +588,7 @@ let send_event_line :
     let middle := str.bytes "\",";
     let suffix := str.bytes "]";
     let length := slice.len prefix + str.len (string.view subscription) + slice.len middle + str.len raw + slice.len suffix;
-    match write_event_header peer length with
+    match write_event_header peer 129 length with
       | err e -> err e
       | ok _ -> match tcp.write peer prefix with
         | err e -> err e
@@ -474,11 +602,11 @@ let send_event_line :
   )
 
 let write_event_header :
-  ref tcp.stream -> u32 -> result () io_error / async, net, alloc, fail oom, diverge :=
-  | peer length -> (
+  ref tcp.stream -> u8 -> u32 -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | peer opcode length -> (
     let room := arena 10;
     let header := mut (vec.empty_in room ());
-    let _ := vec.push (u8 129) header;
+    let _ := vec.push opcode header;
     match length with
       | _ when length ≤ 125 -> (
         let _ := vec.push (u8 length) header;
@@ -504,10 +632,18 @@ let write_event_header :
       )
   )
 
-let event_span : str -> option (u32, u32) :=
-  | payload -> match first (str.bytes "{") (str.bytes payload) with
+let send_control : ref tcp.stream -> u8 -> bytes -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | peer opcode payload -> (
+    let length := slice.len payload;
+    match write_event_header peer opcode length with
+      | err e -> err e
+      | ok _  -> tcp.write peer payload
+  )
+
+let event_span : bytes -> option (u32, u32) :=
+  | data -> match first (str.bytes "{") data with
     | found start -> (
-      let after_open := slice.drop (start + 1) (str.bytes payload);
+      let after_open := slice.drop (start + 1) data;
       match json_object_end after_open 0 (slice.len after_open) 1 false false with
         | none        -> none
         | some end_at -> some (start, start + 1 + end_at)
@@ -545,7 +681,7 @@ let send_ok :
     let prefix := str.bytes "[\"OK\",\"";
     let suffix := str.bytes "\",true,\"\"]";
     let length := slice.len prefix + slice.len id + slice.len suffix;
-    match write_event_header peer length with
+    match write_event_header peer 129 length with
       | err e -> err e
       | ok _ -> match tcp.write peer prefix with
         | err e -> err e
