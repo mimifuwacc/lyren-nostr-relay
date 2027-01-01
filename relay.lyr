@@ -1,5 +1,6 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
 let env.package.protocol.(checked_event, websocket_accept_digest)
+let env.package.storage.(load_events, save_event)
 
 let env.core.(
   array.(slice, vec),
@@ -365,24 +366,6 @@ let skip_json_space : bytes -> u32 -> u32 :=
     | _ when at < slice.len data ∧ (data[at] = 32 ∨ data[at] = 9 ∨ data[at] = 10 ∨ data[at] = 13) ->
       skip_json_space data (at + 1)
     | _ -> at
-
-let save_event : str -> result () io_error / async, process, alloc, fail oom :=
-  | raw -> (
-    let record := "${raw}\n";
-    let command :=
-      tool "sh"
-        |> with_argument "-c"
-        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'cat >> .data/relay-events.jsonl'"
-        |> with_input record;
-    match process.output command with
-      | err cause -> err cause
-      | ok _      -> ok ()
-  )
-
-let load_events : () -> result string io_error / async, process, alloc, fail oom :=
-  | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
-    | err cause -> err cause
-    | ok done   -> ok done.text
 
 let event_already_stored : str -> bytes -> bool :=
   | data id -> event_exists_after data id 0 (str.len data)

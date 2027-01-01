@@ -1,0 +1,28 @@
+// Append-only JSONL event storage shared by the relay command handlers.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(host.(io_error, tool, with_argument, with_input), process)
+
+let {pub} save_event : str -> result () io_error / async, process, alloc, fail oom :=
+  | raw -> (
+    let record := "${raw}\n";
+    let command :=
+      tool "sh"
+        |> with_argument "-c"
+        |> with_argument "mkdir -p .data && lockf .data/relay-events.lock sh -c 'cat >> .data/relay-events.jsonl'"
+        |> with_input record;
+    match process.output command with
+      | err cause -> err cause
+      | ok _      -> ok ()
+  )
+
+let {pub} load_events : () -> result string io_error / async, process, alloc, fail oom :=
+  | () -> match process.output (tool "cat" |> with_argument ".data/relay-events.jsonl") with
+    | err cause -> err cause
+    | ok done   -> ok done.text
