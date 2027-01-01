@@ -1,6 +1,6 @@
 // Basic checks that malformed JSON is rejected before event access.
-let env.package.src.nostr.protocol.(event_is_valid)
-let env.core.(bool.(bool), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), mem.(alloc, arena, provider), text.(str))
+let env.package.src.nostr.protocol.(event_is_valid, websocket_key_is_valid)
+let env.core.(bool.(bool), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), mem.(alloc, arena, provider), text.(str, string))
 let env.std.(encoding.json.(problem), process, testing.(expect, it, suite))
 
 let main :=
@@ -8,3 +8,11 @@ let main :=
     with it "rejects a malformed event object"
       let room := arena 65536
       expect "${event_is_valid room "{}"}" "false"
+    with it "accepts the RFC 6455 example client key"
+      expect "${websocket_key_is_valid "dGhlIHNhbXBsZSBub25jZQ=="}" "true"
+    with it "rejects a key that decodes to fewer than 16 bytes"
+      expect "${websocket_key_is_valid "AAAAAAAAAAAAAAAAAAAA"}" "false"
+    with it "rejects an unpadded standard Base64 key"
+      expect "${websocket_key_is_valid "dGhlIHNhbXBsZSBub25jZQ"}" "false"
+    with it "rejects a malformed Base64 key"
+      expect "${websocket_key_is_valid "dGhlIHNhbXBsZSBub25jZ!"}" "false"

@@ -3,9 +3,9 @@ let env.package.src.crypto.crypto.(sha1_base64, verify_event)
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(bounds, oom, zero_divisor),
-  mem.(alloc, provider, ref),
+  mem.(alloc, arena, mut, provider, ref),
   num.(i64, u8, u32),
   option.(none, option, some),
   result.(err, ok),
@@ -14,13 +14,27 @@ let env.core.(
 let env.std.(
   encoding.json,
   encoding.json.(encode, items, json, member, parse, problem, text, whole),
+  encoding.base64, encoding.base64.(into, standard, base64_problem := problem),
   list.(cons, list, nil),
   slice,
   slice.(drop, take),
   text.(cut),
+  vec,
 )
 
 let {pub} websocket_accept_digest := sha1_base64
+
+// RFC 6455 requires the client key to encode exactly 16 random bytes.
+let {pub} websocket_key_is_valid : str -> bool / alloc, state, fail bounds, fail oom :=
+  | key -> (
+    let room := arena 64;
+    let decoded := mut (vec.empty_in room ());
+    let checked := with attempt base64_problem
+      into standard decoded key;
+    match checked with
+      | err _ -> false
+      | ok _ -> decide_bool (vec.len decoded = 16)
+  )
 
 let {pub} event := (
   id         : string,

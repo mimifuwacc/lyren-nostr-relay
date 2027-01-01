@@ -11,6 +11,7 @@ A Nostr relay implemented in Lyren.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
+- `tests/protocol.lyr` checks malformed event rejection and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `.config.lyr` declares the package graph.
 
@@ -33,7 +34,8 @@ The relay listens on `127.0.0.1:8080`. Accepted events are appended to
 
 The server serves NIP-11 relay information, responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
-and `CLOSE` messages. It checks event IDs against the canonical NIP-01
+and `CLOSE` messages. It validates that `Sec-WebSocket-Key` decodes to the
+required 16-byte nonce. It checks event IDs against the canonical NIP-01
 serialization, verifies BIP-340 signatures, and persists accepted events
 before sending `OK`. Duplicate persistent events are acknowledged without
 being appended again. Rejected events with a readable event ID receive an

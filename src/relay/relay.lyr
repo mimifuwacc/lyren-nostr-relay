@@ -1,5 +1,5 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
-let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
+let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest, websocket_key_is_valid)
 let env.package.src.nostr.storage.(events_from_jsonl, sort_events, latest_events, raw_events)
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
@@ -149,13 +149,17 @@ let route :
               "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
           )
 
-let valid_websocket_request : str -> bool :=
+let valid_websocket_request : str -> bool / alloc, state, fail bounds, fail oom, fail problem :=
   | request -> match (
     first (str.bytes "GET ") (str.bytes request),
+    first (str.bytes "Upgrade: websocket") (str.bytes request),
     first (str.bytes "Connection: Upgrade") (str.bytes request),
-    first (str.bytes "Sec-WebSocket-Version: 13") (str.bytes request)
+    first (str.bytes "Sec-WebSocket-Version: 13") (str.bytes request),
+    cut "Sec-WebSocket-Key: " request
   ) with
-    | (found 0, found _, found _) -> true
+    | (found 0, found _, found _, found _, some (_, key_header)) -> match cut "\r\n" key_header with
+      | some (key, _) -> websocket_key_is_valid key
+      | _ -> false
     | _ -> false
 
 let upgrade :
