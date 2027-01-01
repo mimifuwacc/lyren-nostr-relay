@@ -569,8 +569,10 @@ let prefix_field_matches : str -> str -> ref json -> ref json -> bool / alloc, f
   | filter_name event_name filter event -> match json.member filter_name filter with
     | none -> true
     | some prefixes -> match json.member event_name event with
-      | some (json.text value) -> exact_array_matches
-        (str.bytes (string.view value)) (str.bytes (string.view (json.encode prefixes)))
+      | some (json.text value) -> prefix_array_matches
+        (str.bytes (string.view value))
+        (str.bytes (string.view (json.encode prefixes)))
+        (str.len (string.view value))
       | _ -> false
 
 let exact_array_matches : bytes -> bytes -> bool :=
