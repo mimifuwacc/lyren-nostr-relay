@@ -1,11 +1,11 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
-let env.package.protocol.(checked_event, event_id, event_pubkey, websocket_accept_digest)
+let env.package.protocol.(checked_event, event, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
 let env.package.storage.(load_events, save_event)
 let env.package.filters.(event_matches_any_filter, event_span, filter_limit)
 
 let env.core.(
   array.(slice, vec),
-  arith.(mod),
+  arith.(div, mod),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(bounds, oom, zero_divisor),
@@ -19,7 +19,7 @@ let env.core.(
 let env.std.(
   cmp, cmp.(equal, greater, less, texts),
   encoding.json, encoding.json.(json, problem),
-  list, list.(cons, list, nil, sort),
+  list, list.(cons, list, nil, reverse),
   host.(finished, io_error, tool, with_argument, with_input),
   net.tcp, process, slice,
   slice.(drop, take),
@@ -156,38 +156,47 @@ let websocket_session :
     let frame := mut (vec.empty_in room ());
     match receive_at_least peer frame 2 with
       | 0 -> ok ()
-      | _ when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok ()
-      | _ when 2 ≤ vec.len frame -> match frame[1] & 127 with
-        | 126 -> match receive_at_least peer frame 8 with
-          | 0 -> ok ()
-          | _ when 8 ≤ vec.len frame -> (
-            let length := u32 frame[2] << 8 | u32 frame[3];
-            match receive_command peer frame room (
-              8 + length
-            ) 8 (frame[0] & 15) frame[4] frame[5] frame[6] frame[7] with
-              | err e -> err e
-              | ok true -> websocket_session peer
-              | ok false -> ok ()
-          )
-          | _                        -> ok ()
-        | 127 when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
-          let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
-          match receive_command peer frame room (14 + length) 14 (frame[0] & 15) frame[10] frame[11] frame[12] frame[13] with
-            | err e -> err e
-            | ok true -> websocket_session peer
-            | ok false -> ok ()
-        )
-        | 127 -> ok ()
-        | length when 6 ≤ vec.len frame ->
-          match receive_command peer frame room (
-            6 + u32 length
-          ) 6 (frame[0] & 15) frame[2] frame[3] frame[4] frame[5] with
-            | err e -> err e
-            | ok true -> websocket_session peer
-            | ok false -> ok ()
-        | _                             -> ok ()
-      | _                        -> ok ()
+      | _ -> process_websocket_frame peer frame room
   )
+
+let process_websocket_frame : ref tcp.stream -> mut (vec u8) -> provider ->
+    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer frame room when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok ()
+  | peer frame room when 2 ≤ vec.len frame -> match frame[1] & 127 with
+    | 126 -> process_websocket_16 peer frame room
+    | 127 -> process_websocket_64 peer frame room
+    | length -> process_websocket_short peer frame room length
+  | _ _ _ -> ok ()
+
+let process_websocket_16 : ref tcp.stream -> mut (vec u8) -> provider ->
+    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer frame room -> match receive_at_least peer frame 8 with
+    | _ when 8 ≤ vec.len frame -> (
+      let length := u32 frame[2] << 8 | u32 frame[3];
+      continue_websocket_command peer frame room (8 + length) 8 (frame[0] & 15) frame[4] frame[5] frame[6] frame[7]
+    )
+    | _ -> ok ()
+
+let process_websocket_64 : ref tcp.stream -> mut (vec u8) -> provider ->
+    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer frame room when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
+    let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
+    continue_websocket_command peer frame room (14 + length) 14 (frame[0] & 15) frame[10] frame[11] frame[12] frame[13]
+  )
+  | _ _ _ -> ok ()
+
+let process_websocket_short : ref tcp.stream -> mut (vec u8) -> provider -> u8 ->
+    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer frame room length when 6 ≤ vec.len frame ->
+    continue_websocket_command peer frame room (6 + u32 length) 6 (frame[0] & 15) frame[2] frame[3] frame[4] frame[5]
+  | _ _ _ _ -> ok ()
+
+let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> provider -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
+    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer frame room total start opcode k0 k1 k2 k3 -> match receive_command peer frame room total start opcode k0 k1 k2 k3 with
+    | err e -> err e
+    | ok true -> websocket_session peer
+    | ok false -> ok ()
 
 let receive_at_least :
   ref tcp.stream -> mut (vec u8) -> u32 ->
@@ -202,6 +211,14 @@ let receive_command :
   ref tcp.stream -> mut (vec u8) -> provider -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 -> u8 ->
     result bool io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame room total start opcode k0 k1 k2 k3 when total > 131072 -> ok false
+  | peer frame room total start opcode k0 k1 k2 k3
+      when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> ok false
+  | peer frame room total start opcode k0 k1 k2 k3
+      when 1 ≤ vec.len frame ∧ frame[0] & 128 = 0 -> ok false
+  | peer frame room total start opcode k0 k1 k2 k3
+      when opcode ≥ 8 ∧ total - start > 125 -> ok false
+  | peer frame room total start opcode k0 k1 k2 k3
+      when opcode = 8 ∧ total - start = 1 -> ok false
   | peer frame room total start opcode k0 k1 k2 k3 -> match reserve total frame with
     | err _ -> ok true
     | ok _  -> match receive_at_least peer frame total with
@@ -256,7 +273,7 @@ let handle_command :
   | peer room payload -> match first (str.bytes "[\"EVENT\",") (str.bytes payload) with
     | found 0 -> handle_event peer room payload
     | _ -> match first (str.bytes "[\"REQ\",") (str.bytes payload) with
-      | found 0 -> handle_request peer room payload
+      | found 0 -> handle_request peer payload
       | _ -> match first (str.bytes "[\"CLOSE\",") (str.bytes payload) with
         | found 0 -> ok ()
         | _       -> send_notice peer "unsupported NIP-01 command"
@@ -273,45 +290,70 @@ let handle_event :
       let part := take (end_at - start) (drop start (str.bytes payload));
       match with (alloc room) (str.from_utf8 part) with
         | err _  -> send_notice peer "malformed event JSON"
-        | ok raw -> match first (str.bytes "\n") (str.bytes raw) with
-          | found _ -> send_notice peer "event must use one JSON line"
-          | _ -> match first (str.bytes "\r") (str.bytes raw) with
-            | found _ -> send_notice peer "event must use one JSON line"
-            | _ -> match validate_event room raw with
-              | false -> match event_id raw with
-                | none -> send_notice peer "malformed event id"
-                | some id -> send_ok peer id false "invalid: event validation failed"
-              | true -> match event_id raw with
-                | none -> send_notice peer "malformed event id"
-                | some id -> match is_ephemeral_event raw with
-                  | true -> send_ok peer id true ""
-                  | false -> match load_events () with
-                    | err _ -> match save_event raw with
-                      | err _ -> send_ok peer id false "error: event storage failed"
-                      | ok _  -> send_ok peer id true ""
-                    | ok stored -> match event_already_stored (string.view stored) id with
-                      | true -> send_ok peer id true ""
-                      | false -> match save_event raw with
-                        | err _ -> send_ok peer id false "error: event storage failed"
-                        | ok _  -> send_ok peer id true ""
+        | ok raw -> handle_event_line peer room raw
     )
   )
 
+let handle_event_line :
+  ref tcp.stream -> provider -> str ->
+    result () io_error / async, net, process, alloc, state, fail oom, fail problem, fail zero_divisor, diverge :=
+  | peer room raw -> match first (str.bytes "\n") (str.bytes raw) with
+    | found _ -> send_notice peer "event must use one JSON line"
+    | _ -> match first (str.bytes "\r") (str.bytes raw) with
+      | found _ -> send_notice peer "event must use one JSON line"
+      | _ -> match validate_event room raw with
+        | false -> handle_invalid_event peer raw
+        | true -> match event_id raw with
+          | none -> send_notice peer "malformed event id"
+          | some id -> handle_valid_event peer raw id
+
+let handle_invalid_event :
+  ref tcp.stream -> str ->
+    result () io_error / async, net, process, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | peer raw -> match event_id raw with
+    | none -> send_notice peer "malformed event id"
+    | some id -> send_ok peer id false "invalid: event validation failed"
+
+let handle_valid_event :
+  ref tcp.stream -> str -> bytes ->
+    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+  | peer raw id -> match is_ephemeral_event raw with
+    | true -> send_ok peer id true ""
+    | false -> persist_unseen_event peer raw id
+
+let is_ephemeral_event : str -> bool / alloc, fail oom :=
+  | raw -> match event_kind raw with
+    | some kind -> 20000 ≤ kind ∧ kind < 30000
+    | none -> false
+
+let persist_unseen_event :
+  ref tcp.stream -> str -> bytes ->
+    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+  | peer raw id -> match load_events () with
+    | err _ -> persist_event peer raw id
+    | ok stored -> handle_stored_events peer raw id stored
+
+let handle_stored_events :
+  ref tcp.stream -> str -> bytes -> string ->
+    result () io_error / async, net, process, alloc, fail oom, fail problem, diverge :=
+  | peer raw id stored -> match event_already_stored (string.view stored) id with
+    | true -> send_ok peer id true ""
+    | false -> persist_event peer raw id
+
+let persist_event :
+  ref tcp.stream -> str -> bytes ->
+    result () io_error / async, net, process, alloc, fail oom, diverge :=
+  | peer raw id -> match save_event raw with
+    | err _ -> send_ok peer id false "error: event storage failed"
+    | ok _  -> send_ok peer id true ""
+
 let validate_event :
   provider -> str -> bool / alloc, async, process, fail oom, fail problem, fail zero_divisor, diverge :=
-  | room raw -> with (alloc room) (
-    match checked_event raw with
-      | none -> false
-      | some _ -> true
-  )
+  | room raw -> event_result_present (with (alloc room) (checked_event raw))
 
-let is_ephemeral_event : str -> bool / alloc, fail oom, fail problem :=
-  | raw -> (
-    let event := json.parse raw;
-    match json.member "kind" event with
-      | some (json.whole kind) -> 20000 ≤ kind ∧ kind < 30000
-      | _ -> false
-  )
+let event_result_present : option event -> bool :=
+  | none -> false
+  | some _ -> true
 
 let byte_is : bytes -> u32 -> u8 -> bool :=
   | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
@@ -345,34 +387,64 @@ let event_exists_after : str -> bytes -> u32 -> u32 -> bool :=
   )
 
 let stored_event := (
-  id : str,
-  pubkey : str,
+  id : string,
+  pubkey : string,
   kind : i64,
   d : string,
   created_at : i64,
-  raw : str,
+  raw : string,
 )
 
-let stored_order : ref stored_event -> ref stored_event -> cmp.ordering :=
-  | (id := left_id, pubkey := _, kind := _, d := _, created_at := left_time, raw := _)
-      (id := right_id, pubkey := _, kind := _, d := _, created_at := right_time, raw := _) ->
-    match left_time with
-      | _ when right_time < left_time -> less
-      | _ when left_time < right_time -> greater
-      | _ -> cmp.texts left_id right_id
+let stored_order : i64 -> str -> i64 -> str -> cmp.ordering :=
+  | left_time left_id right_time right_id -> match left_time with
+    | _ when right_time < left_time -> less
+    | _ when left_time < right_time -> greater
+    | _ -> cmp.texts left_id right_id
+
+let sort_stored_events : u32 -> list stored_event -> list stored_event / alloc, diverge, fail oom, fail zero_divisor :=
+  | count events when count < 2 -> events
+  | count events -> match split_stored_events events false nil nil with
+    | (left, right) -> (
+      let left_count := div 2 count + mod count 2;
+      let right_count := count - left_count;
+      merge_stored_events count
+        (sort_stored_events left_count left)
+        (sort_stored_events right_count right)
+    )
+
+let stored_event_count : ref (list stored_event) -> u32 :=
+  | nil -> 0
+  | cons (_, rest) -> 1 + stored_event_count rest
+
+let split_stored_events : list stored_event -> bool -> list stored_event -> list stored_event ->
+    (list stored_event, list stored_event) / alloc, fail oom :=
+  | nil _ left right -> (left, right)
+  | (cons (event, rest)) false left right -> split_stored_events rest true (cons (event, left)) right
+  | (cons (event, rest)) true left right -> split_stored_events rest false left (cons (event, right))
+
+let merge_stored_events : u32 -> list stored_event -> list stored_event ->
+    list stored_event / alloc, diverge, fail oom :=
+  | _ nil right -> right
+  | _ left nil -> left
+  | 0 left _ -> left
+  | remaining (cons (left_event, left_rest)) (cons (right_event, right_rest)) ->
+    match stored_order left_event.created_at (string.view left_event.id)
+      right_event.created_at (string.view right_event.id) with
+      | less -> cons (left_event, merge_stored_events (remaining - 1) left_rest (cons (right_event, right_rest)))
+      | _ -> cons (right_event, merge_stored_events (remaining - 1) (cons (left_event, left_rest)) right_rest)
 
 let handle_request :
-  ref tcp.stream -> provider -> str ->
+  ref tcp.stream -> str ->
     result (
     ) io_error / async, net, process, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer room payload -> match request_parts payload with
+  | peer payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
     | some (subscription, filters) -> match load_events () with
       | err _ -> send_eose peer subscription
-      | ok data -> with (alloc room) (
+      | ok data -> (
         let filter_text := string.view filters;
-        let found := collect_events room data 0 (str.len (string.view data)) nil;
-        let ordered := list.sort stored_order found;
+        let found := collect_events data 0 (str.len (string.view data)) nil;
+        let ordered := sort_stored_events (stored_event_count found) found;
         let latest := retain_replaceable ordered nil;
         match send_stored_events peer subscription filter_text latest (filter_limit filter_text) with
           | err e -> err e
@@ -380,17 +452,17 @@ let handle_request :
       )
 
 let collect_events :
-  provider -> ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
-  | room source offset remaining stored when remaining = 0 -> stored
-  | room source offset remaining stored -> with (alloc room) (
+  ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, fail oom, fail problem :=
+  | source offset remaining stored when remaining = 0 -> stored
+  | source offset remaining stored -> (
     let tail := slice.drop offset (str.bytes (string.view source));
     match first (str.bytes "\n") tail with
       | found line_length -> match str.from_utf8 (slice.take line_length tail) with
-        | err _ -> collect_events room source (offset + line_length + 1) (remaining - 1) stored
+        | err _ -> collect_events source (offset + line_length + 1) (remaining - 1) stored
         | ok line -> match stored_event_from_line line with
-          | none -> collect_events room source (offset + line_length + 1) (remaining - 1) stored
+          | none -> collect_events source (offset + line_length + 1) (remaining - 1) stored
           | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
-            collect_events room source (offset + line_length + 1) (remaining - 1)
+            collect_events source (offset + line_length + 1) (remaining - 1)
               (cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored))
       | _ -> match str.from_utf8 tail with
         | err _ -> stored
@@ -400,22 +472,107 @@ let collect_events :
             cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
   )
 
-let stored_event_from_line : str -> option (str, str, i64, string, i64, str) / alloc, fail oom, fail problem :=
-  | line -> (
-    let event := json.parse line;
-    match (
-        json.member "created_at" event,
-        json.member "kind" event,
-        d_tag event,
-        event_pubkey line,
-        event_id line
-      ) with
-        | (some (json.whole created_at), some (json.whole kind), d, some pubkey_bytes, some id_bytes) ->
-          match (str.from_utf8 pubkey_bytes, str.from_utf8 id_bytes) with
-            | (ok pubkey, ok id) -> some (id, pubkey, kind, d, created_at, line)
-            | _ -> none
-        | _ -> none
+let stored_event_from_line : str -> option (string, string, i64, string, i64, string) / alloc, fail oom, fail problem :=
+  | line -> match stored_event_fields line with
+    | none -> none
+    | some (created_at, kind) -> stored_event_identity line created_at kind (stored_event_d line)
+
+let stored_event_fields : str -> option (i64, i64) / alloc, fail oom, fail problem :=
+  | line -> match (event_integer_field "created_at" line, event_kind line) with
+      | (some created_at, some kind) -> some (created_at, kind)
+      | _ -> none
+
+let stored_event_d : str -> string / alloc, fail oom, fail problem :=
+  | line -> match d_tag_raw line (str.len line) with
+    | some value -> value
+    | none -> ""
+
+let d_tag_raw : str -> u32 -> option string / alloc, fail oom :=
+  | line left when left = 0 -> none
+  | line left -> match cut "\"tags\"" line with
+    | none -> none
+    | some (before, after_name) -> match last_json_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> scan_d_tag_value after_name
+      | some 44 -> scan_d_tag_value after_name
+      | _ -> d_tag_raw after_name (left - 1)
+
+let scan_d_tag_value : str -> option string / alloc, fail oom :=
+  | after_name -> (
+    let data := str.bytes after_name;
+    let colon := skip_json_space data 0;
+    let value_at := skip_json_space data (colon + 1);
+    match byte_is data colon 58 ∧ byte_is data value_at 91 with
+      | true -> scan_d_tag data (value_at + 1) (slice.len data - value_at - 1)
+      | false -> none
   )
+
+let scan_d_tag : bytes -> u32 -> u32 -> option string / alloc, fail oom :=
+  | data at left when left = 0 -> none
+  | data at left when at < slice.len data ∧ byte_is data at 34 -> (
+    let prior := last_json_nonspace data at;
+    match prior with
+      | some 91 -> match byte_is data (at + 1) 100 ∧ byte_is data (at + 2) 34 with
+        | true -> match d_value_start data (at + 3) left with
+          | none -> scan_d_tag data (at + 1) (left - 1)
+          | some value_start -> match json_string_end data (value_start + 1) (slice.len data - value_start - 1) false with
+            | none -> scan_d_tag data (at + 1) (left - 1)
+            | some value_end -> match str.from_utf8 (slice.take (value_end - value_start - 1) (slice.drop (value_start + 1) data)) with
+              | err _ -> none
+              | ok value -> some (string.copy value)
+        | false -> scan_d_tag data (at + 1) (left - 1)
+      | _ -> scan_d_tag data (at + 1) (left - 1)
+  )
+  | data at left -> scan_d_tag data (at + 1) (left - 1)
+
+let d_value_start : bytes -> u32 -> u32 -> option u32 :=
+  | data at _ -> (
+    let comma := skip_json_space data at;
+    let quote := skip_json_space data (comma + 1);
+    match byte_is data comma 44 ∧ byte_is data quote 34 with
+      | true -> some quote
+      | false -> none
+  )
+
+let skip_json_space : bytes -> u32 -> u32 :=
+  | data at -> match at with
+    | _ when at < slice.len data ∧ (data[at] = 32 ∨ data[at] = 9 ∨ data[at] = 10 ∨ data[at] = 13) ->
+      skip_json_space data (at + 1)
+    | _ -> at
+
+let json_string_end : bytes -> u32 -> u32 -> bool -> option u32 :=
+  | data at left _ when left = 0 -> none
+  | data at left true when at < slice.len data -> json_string_end data (at + 1) (left - 1) false
+  | data at left false when at < slice.len data ∧ byte_is data at 92 -> json_string_end data (at + 1) (left - 1) true
+  | data at left false when at < slice.len data ∧ byte_is data at 34 -> some at
+  | data at left false when at < slice.len data -> json_string_end data (at + 1) (left - 1) false
+  | _ _ _ _ -> none
+
+let last_json_nonspace : bytes -> u32 -> option u8 :=
+  | data at when at = 0 -> none
+  | data at when at ≤ slice.len data -> match data[at - 1] with
+    | 32 -> last_json_nonspace data (at - 1)
+    | 9 -> last_json_nonspace data (at - 1)
+    | 10 -> last_json_nonspace data (at - 1)
+    | 13 -> last_json_nonspace data (at - 1)
+    | byte -> some byte
+  | _ _ -> none
+
+let stored_event_identity : str -> i64 -> i64 -> string ->
+    option (string, string, i64, string, i64, string) / alloc, fail oom :=
+  | line created_at kind d -> match event_pubkey line with
+    | none -> none
+    | some pubkey_bytes -> match event_id line with
+      | none -> none
+      | some id_bytes -> match (str.from_utf8 pubkey_bytes, str.from_utf8 id_bytes) with
+        | (ok pubkey, ok id) -> some (
+          string.copy id,
+          string.copy pubkey,
+          kind,
+          d,
+          created_at,
+          string.copy line
+        )
+        | _ -> none
 
 let same_text : str -> str -> bool :=
   | left right when str.len left = str.len right -> match first (str.bytes left) (str.bytes right) with
@@ -443,7 +600,7 @@ let retain_replaceable : list stored_event -> list stored_event -> list stored_e
   | nil retained -> list.reverse retained
   | (cons (event, rest)) retained -> match replaceable_kind event.kind with
     | false -> retain_replaceable rest (cons (event, retained))
-    | true -> match has_replaceable_key event.kind event.pubkey (string.view event.d) retained with
+    | true -> match has_replaceable_key event.kind (string.view event.pubkey) (string.view event.d) retained with
       | true -> retain_replaceable rest retained
       | false -> retain_replaceable rest (cons (event, retained))
 
@@ -456,7 +613,7 @@ let has_replaceable_key : i64 -> str -> str -> ref (list stored_event) -> bool :
   | kind _ _ nil -> false
   | kind pubkey d (cons (prior, rest)) ->
     (decide_bool (kind = prior.kind)
-      ∧ same_text pubkey prior.pubkey
+      ∧ same_text pubkey (string.view prior.pubkey)
       ∧ (kind < 30000 ∨ same_text d (string.view prior.d)))
       ∨ has_replaceable_key kind pubkey d rest
 
@@ -465,14 +622,21 @@ let send_stored_events :
     result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
   | peer subscription _ _ remaining when remaining = 0 -> ok ()
   | peer subscription _ nil _ -> ok ()
-  | peer subscription filters (cons (stored, later)) remaining -> (
-    let event := json.parse stored.raw;
-    match event_matches_any_filter filters event 0 (str.len filters) with
-      | false -> send_stored_events peer subscription filters later remaining
-      | true -> match send_event_line peer subscription stored.raw with
-        | err e -> err e
-        | ok _  -> send_stored_events peer subscription filters later (remaining - 1)
-  )
+  | peer subscription filters (cons (stored, later)) remaining -> match stored_matches_filter filters stored with
+    | false -> send_stored_events peer subscription filters later remaining
+    | true -> send_one_stored_event peer subscription filters stored later remaining
+
+let stored_matches_filter : str -> ref stored_event -> bool / alloc, fail oom, fail problem :=
+  | filters stored -> match event_matches_any_filter filters (json.parse (string.view stored.raw)) 0 (str.len filters) with
+    | true -> true
+    | false -> false
+
+let send_one_stored_event :
+  ref tcp.stream -> ref string -> str -> stored_event -> list stored_event -> u32 ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | peer subscription filters stored later remaining -> match send_event_line peer subscription (string.view stored.raw) with
+    | err e -> err e
+    | ok _  -> send_stored_events peer subscription filters later (remaining - 1)
 
 let request_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
   | payload -> (

@@ -46,6 +46,11 @@ let {pub} checked_event :
 let read_event :
   ref json -> str ->
     option event / alloc, fail oom, async, process, diverge, fail zero_divisor :=
+  | value source -> finish_event value source
+
+let finish_event :
+  ref json -> str ->
+    option event / alloc, fail oom, async, process, diverge, fail zero_divisor :=
   | value source ->
     match (
       text_field value "id",
@@ -66,45 +71,57 @@ let read_event :
         some signature
       ) -> match tags_json with
         | json.items tags
-          when decide_bool (
-            str.len (string.view id) = 64
-              ∧ str.len (string.view pubkey) = 64
-              ∧ str.len (string.view signature) = 128
-              ∧ 0 ≤ created_at
-              ∧ 0 ≤ kind
-              ∧ kind ≤ 65535
-              ∧ lower_hex (str.bytes (string.view id)) 0 = true
-              ∧ lower_hex (str.bytes (string.view pubkey)) 0 = true
-              ∧ lower_hex (str.bytes (string.view signature)) 0 = true
-              ∧ valid_tag_rows tags = true
-          ) -> (
-            let tags_text    := json.encode tags_json;
-            let pubkey_json  := quoted_field value "pubkey";
-            let created_json := number_text value "created_at";
-            let kind_json    := number_text value "kind";
-            let content_json := quoted_field value "content";
-            let canonical    :=
-              "[0,${pubkey_json},${created_json},${kind_json},${tags_text},${content_json}]";
-            match verify_event (string.view pubkey) (string.view id) (
-              string.view signature
-            ) canonical with
-              | true  ->
-                some (
-                  event (
-                    id         := id,
-                    pubkey     := pubkey,
-                    created_at := created_at,
-                    kind       := kind,
-                    tags       := tags_text,
-                    content    := content,
-                    sig        := signature,
-                    raw        := string.copy source,
-                  )
-                )
-              | false -> none
+          when valid_event_fields id pubkey signature created_at kind tags -> (
+            finish_valid_event value source id pubkey created_at kind tags_json content signature
           )
         | _ -> none
       | _ -> none
+
+let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> ref json -> string -> string ->
+    option event / alloc, async, process, diverge, fail oom, fail zero_divisor :=
+  | value source id pubkey created_at kind tags_json content signature -> (
+    let tags_text := json.encode tags_json;
+    let canonical :=
+      "[0,${quoted_field value "pubkey"},${number_text value "created_at"},${number_text value "kind"},${tags_text},${quoted_field value "content"}]";
+    match verify_canonical_event pubkey id signature canonical with
+      | true  -> some (make_event id pubkey created_at kind tags_text content signature source)
+      | false -> none
+  )
+
+let verify_canonical_event : ref string -> ref string -> ref string -> string -> bool /
+  async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  | pubkey id signature canonical -> verify_event
+    (string.view pubkey)
+    (string.view id)
+    (string.view signature)
+    canonical
+
+let make_event : string -> string -> i64 -> i64 -> string -> string -> string -> str ->
+    event / alloc, fail oom :=
+  | id pubkey created_at kind tags content signature source -> event (
+    id         := id,
+    pubkey     := pubkey,
+    created_at := created_at,
+    kind       := kind,
+    tags       := tags,
+    content    := content,
+    sig        := signature,
+    raw        := string.copy source,
+  )
+
+let valid_event_fields : ref string -> ref string -> ref string -> i64 -> i64 -> ref (list json) -> bool :=
+  | id pubkey signature created_at kind tags -> (
+    decide_bool (str.len (string.view id) = 64)
+      ∧ decide_bool (str.len (string.view pubkey) = 64)
+      ∧ decide_bool (str.len (string.view signature) = 128)
+      ∧ decide_bool (0 ≤ created_at)
+      ∧ decide_bool (0 ≤ kind)
+      ∧ decide_bool (kind ≤ 65535)
+      ∧ lower_hex (str.bytes (string.view id)) 0
+      ∧ lower_hex (str.bytes (string.view pubkey)) 0
+      ∧ lower_hex (str.bytes (string.view signature)) 0
+      ∧ valid_tag_rows tags
+  )
 
 let text_field : ref json -> str -> option string / alloc, fail oom :=
   | value name -> match json.member name value with
@@ -151,6 +168,51 @@ let lower_hex : bytes -> u32 -> bool :=
 
 let {pub} event_id : str -> option bytes :=
   | raw -> event_id_after raw (str.len raw)
+
+let {pub} event_kind : str -> option i64 / alloc, fail oom :=
+  | raw -> event_integer_field "kind" raw
+
+let {pub} event_integer_field : str -> str -> option i64 / alloc, fail oom :=
+  | name raw -> event_integer_after name raw (str.len raw)
+
+let event_integer_after : str -> str -> u32 -> option i64 / alloc, fail oom :=
+  | _ _ left when left = 0 -> none
+  | name raw left -> match cut (string.view "\"${name}\"") raw with
+    | none -> none
+    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
+      | some 123 -> match event_number_colon after_name with
+        | some value -> some value
+        | none -> event_integer_after name after_name (left - 1)
+      | some 44 -> match event_number_colon after_name with
+        | some value -> some value
+        | none -> event_integer_after name after_name (left - 1)
+      | _ -> event_integer_after name after_name (left - 1)
+
+let event_number_colon : str -> option i64 :=
+  | after_name -> (
+    let data := str.bytes after_name;
+    let at := skip_json_space data 0;
+    match byte_is data at 58 with
+      | false -> none
+      | true -> (
+        let value_at := skip_json_space data (at + 1);
+        event_number data value_at (slice.len data - value_at) 0
+      )
+  )
+
+let event_number : bytes -> u32 -> u32 -> i64 -> option i64 :=
+  | data at left value when left = 0 -> some value
+  | data at left value when at < slice.len data -> match data[at] with
+    | digit when 48 ≤ digit ∧ digit ≤ 57 ->
+      event_number data (at + 1) (left - 1) (value * 10 + i64 digit - 48)
+    | 32 -> some value
+    | 9 -> some value
+    | 10 -> some value
+    | 13 -> some value
+    | 44 -> some value
+    | 125 -> some value
+    | _ -> none
+  | _ _ _ _ -> none
 
 let event_id_after : str -> u32 -> option bytes :=
   | raw left when left = 0 -> none

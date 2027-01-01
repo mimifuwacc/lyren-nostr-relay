@@ -89,16 +89,12 @@ let digest_tail : string -> option string / alloc, fail oom :=
 let sha256_hex_from_hex :
   string -> result string io_error / async, process, alloc, diverge, fail oom :=
   | input -> (
-    let decoded :=
-      tool "xxd"
-        |> with_argument "-r"
-        |> with_argument "-p"
-        |> with_input input;
     let digest :=
-      tool "openssl"
-        |> with_argument "dgst"
-        |> with_argument "-sha256";
-    match process.pipe_output (cons (decoded, cons (digest, nil))) with
+      tool "sh"
+        |> with_argument "-c"
+        |> with_argument "xxd -r -p | openssl dgst -sha256"
+        |> with_input input;
+    match process.output digest with
       | err cause -> err cause
       | ok done   -> match digest_tail done.text with
         | some hash -> ok hash
@@ -125,73 +121,93 @@ let {pub} verify_schnorr :
     let signed := number signature;
     match (p, n, gx, gy, x, signed) with
       | (some p, some n, some gx, some gy, some x, some signed) -> (
-        let two   := big.of 2;
-        let one   := big.of 1;
-        let split := big.over (big.doubled 256 one) signed;
-        let r     := split.whole;
-        let s     := split.rest;
-        match (big.order r p, big.order s n, big.order x p) with
-          | (less, less, less) -> verify_values p n gx gy x r s message
-          | _                  -> false
+        verify_schnorr_numbers p n gx gy x signed message
       )
       | _                                                       -> false
+  )
+
+let verify_schnorr_numbers : big -> big -> big -> big -> big -> big -> str ->
+  bool / async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  | p n gx gy x signed message -> (
+    let one := big.of 1;
+    let split := big.over (big.doubled 256 one) signed;
+    let r := split.whole;
+    let s := split.rest;
+    match (big.order r p, big.order s n, big.order x p) with
+      | (less, less, less) -> verify_values p n gx gy x r s message
+      | _ -> false
   )
 
 let verify_values :
   big -> big -> big -> big -> big -> big -> big -> str ->
     bool / async, process, alloc, diverge, fail oom, fail zero_divisor :=
-  | p n gx gy x r s message -> (
-    let seven      := big.of 7;
-    let x2         := big.times (big.copy x) x;
-    let x3         := big.times (big.copy x) x2;
-    let cube       := mod (big.copy p) x3;
-    let c          := mod (big.copy p) (big.plus seven cube);
-    let p_plus_one := big.plus (big.copy p) (big.of 1);
-    let exponent   := big.over (big.of 4) p_plus_one;
-    let root       := power (big.copy p) exponent.whole (big.copy c);
-    let root2      := big.times (big.copy root) root;
+  | p n gx gy x r s message -> match lift_x_to_point (big.copy p) (big.copy x) with
+    | none -> false
+    | some q -> match challenge_scalar (big.copy n) (big.copy r) (big.copy x) message with
+      | none -> false
+      | some e -> verify_equation p r s e q (point (x := gx, y := gy))
+
+let lift_x_to_point : big -> big -> option point / alloc, fail oom, fail zero_divisor :=
+  | p x -> (
+    let c := curve_rhs (big.copy p) (big.copy x);
+    let root := square_root_mod (big.copy p) (big.copy c);
+    let root2 := big.times (big.copy root) root;
     match big.order (mod (big.copy p) root2) c with
-      | equal -> (
-        let y := even_y (big.copy p) root;
-        let q := point (x := big.copy x, y := y);
-        let g := point (x := gx,         y := gy);
-        match sha256_hex "BIP0340/challenge" with
-          | err _ -> false
-          | ok tag_hash ->
-            match sha256_hex_from_hex "${tag_hash}${tag_hash}${public_hex (big.copy r)}${public_hex x}${message}" with
-              | err _ -> false
-              | ok challenge_text -> match number (string.view challenge_text) with
-                | none -> false
-                | some challenge -> (
-                  let e := mod (big.copy n) challenge;
-                  let e := match big.is_zero (big.copy e) with
-                    | true  -> e
-                    | false -> big.less e (big.copy n);
-                  match (scalar_mul (big.copy p) s g, scalar_mul (big.copy p) e q) with
-                    | (some left, some right) -> (
-                      let negative := negate (big.copy p) right;
-                      match point_add (big.copy p) left negative with
-                        | some (x := candidate_x, y := candidate_y) -> (
-                          let same_x := match big.order candidate_x r with
-                            | equal -> true
-                            | _     -> false;
-                          let even := is_even p candidate_y;
-                          same_x ∧ even
-                        )
-                        | none -> false
-                    )
-                    | (some (x := candidate_x, y := candidate_y), none) -> (
-                      let same_x := match big.order candidate_x r with
-                        | equal -> true
-                        | _     -> false;
-                      let even := is_even p candidate_y;
-                      same_x ∧ even
-                    )
-                    | _                                                 -> false
-                )
-      )
-      | _     -> false
+      | equal -> some (point (x := big.copy x, y := even_y (big.copy p) root))
+      | _ -> none
   )
+
+let curve_rhs : big -> big -> big / alloc, fail oom, fail zero_divisor :=
+  | p x -> (
+    let x2 := big.times (big.copy x) x;
+    let x3 := big.times (big.copy x) x2;
+    mod (big.copy p) (big.plus (big.of 7) (mod (big.copy p) x3))
+  )
+
+let square_root_mod : big -> big -> big / alloc, fail oom, fail zero_divisor :=
+  | p value -> (
+    let p_plus_one := big.plus (big.copy p) (big.of 1);
+    let exponent := big.over (big.of 4) p_plus_one;
+    power (big.copy p) exponent.whole value
+  )
+
+let challenge_scalar : big -> big -> big -> str -> option big /
+  async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  | n r x message -> match challenge_digest (big.copy r) (big.copy x) message with
+    | none -> none
+    | some challenge -> (
+      let e := mod (big.copy n) challenge;
+      match big.is_zero (big.copy e) with
+        | true -> some e
+        | false -> some (big.less e (big.copy n))
+    )
+
+let challenge_digest : big -> big -> str -> option big /
+  async, process, alloc, diverge, fail oom :=
+  | r x message -> match sha256_hex "BIP0340/challenge" with
+    | err _ -> none
+    | ok tag_hash -> match sha256_hex_from_hex "${tag_hash}${tag_hash}${public_hex (big.copy r)}${public_hex x}${message}" with
+      | err _ -> none
+      | ok challenge_text -> match number (string.view challenge_text) with
+        | none -> none
+        | some challenge -> some challenge
+
+let verify_equation : big -> big -> big -> big -> point -> point -> bool /
+  alloc, diverge, fail oom, fail zero_divisor :=
+  | p r s e q g -> match (scalar_mul (big.copy p) s g, scalar_mul (big.copy p) e q) with
+    | (some left, some right) -> verify_candidate (big.copy p) (big.copy r) left (negate (big.copy p) right)
+    | (some left, none) -> verify_point (big.copy p) (big.copy r) left
+    | _ -> false
+
+let verify_candidate : big -> big -> point -> point -> bool / alloc, fail oom, fail zero_divisor :=
+  | p r left negative -> match point_add (big.copy p) left negative with
+    | some candidate -> verify_point p r candidate
+    | none -> false
+
+let verify_point : big -> big -> point -> bool / alloc, fail oom, fail zero_divisor :=
+  | p r (x := candidate_x, y := candidate_y) -> match big.order candidate_x r with
+    | equal -> is_even p candidate_y
+    | _ -> false
 
 let number : str -> option big / alloc, fail oom :=
   | text -> match big.parse_in hexadecimal text with
