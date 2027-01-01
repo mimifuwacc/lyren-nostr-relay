@@ -1,0 +1,15 @@
+lyren-lock	1
+member	package	.
+profile	dev	native
+profile	release	native
+package	package
+dialect	full
+library	crypto	crypto.lyr
+library	protocol	protocol.lyr
+depends	protocol	//package:crypto
+binary	relay	relay.lyr
+depends	relay	//package:protocol
+input	.config.lyr	333	63913075.443541481
+input	./crypto.lyr	11534	681289052.1256075742
+input	./protocol.lyr	4755	864765761.346395015
+input	./relay.lyr	40254	2789171972.34942276
