@@ -1,28 +1,114 @@
-// Initial milestone: serve NIP-11 relay information over HTTP.
-let env.package.crypto.(verify_event, sha1_base64)
+// A small HTTP/1.1 front end for NIP-11, built on Lyren TCP streams.
+let env.package.protocol.(websocket_accept_digest)
 
 let env.core.(
-  effect.(fail),
+  array.(vec),
+  effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, ref),
-  option.(none, some),
-  text.(string),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(some),
+  result.(err, ok, result),
+  task.(async),
+  text.(bytes, str, string),
 )
-let env.std.(http, http.(field, get, missing, reply, request, text, with_field))
+let env.std.(
+  host.(io_error),
+  process, net.tcp,
+  text.(cut),
+  text.rules.substrings.(first, found),
+  vec,
+)
 
 let main :=
-  | () -> http.serve 8080 (http.at_localhost 8080 app) ()
+  | () -> tcp.listen "127.0.0.1" 8080 serve
 
-let app : request -> ref s -> reply s / alloc, fail oom, field :=
-  | (get "/") _ ->
-    match field "Accept" with
-      | some "application/nostr+json" ->
-        http.with_field "Access-Control-Allow-Origin" "*"
-          (http.with_field "Access-Control-Allow-Headers" "Accept, Content-Type"
-            (http.with_field "Access-Control-Allow-Methods" "GET, OPTIONS"
-              (http.with_field "Content-Type" "application/nostr+json" (http.json """
-                {"name":"lyren-nostr-relay","description":"Nostr relay written in Lyren",
-                 "supported_nips":[11],"software":"lyren-nostr-relay","version":"0.1.0"}
-                """))))
-      | _ -> http.text "Nostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
-  | _ _ -> missing
+let serve :
+  ref tcp.listener -> u32 / async, net, process, alloc, state, fail oom, diverge :=
+  | at -> match tcp.accept at answer with
+    | ok _  -> serve at
+    | err _ -> 0
+
+let answer :
+  ref tcp.stream -> u32 / async, net, process, alloc, state, fail oom, diverge :=
+  | peer -> (
+    let desk := arena 8192;
+    let data := mut (vec.empty_in desk ());
+    match read_headers peer data with
+      | 0 -> 0
+      | _ -> match str.from_utf8 (vec.view data) with
+        | err _ ->
+          match respond peer (
+            string.view "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+          ) with
+            | err _ -> 0
+            | ok _  -> 0
+        | ok request -> match handle peer request with
+          | err _ -> 0
+          | ok _  -> 0
+  )
+
+let read_headers :
+  ref tcp.stream -> mut (vec u8) -> u32 / async, net, state, alloc, fail oom, diverge :=
+  | peer data -> match first (str.bytes "\r\n\r\n") (vec.view data) with
+    | found _ -> 1
+    | _ -> match tcp.read_into peer 4096 data with
+      | err _ -> 0
+      | ok 0  -> 0
+      | ok _  -> read_headers peer data
+
+let handle :
+  ref tcp.stream -> str ->
+    result () io_error / async, net, process, alloc, fail oom, diverge :=
+  | peer request -> match first (str.bytes "OPTIONS ") (str.bytes request) with
+    | found 0 ->
+      respond peer (
+        string.view
+          "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+      )
+    | _ -> match first (str.bytes "Upgrade: websocket") (str.bytes request) with
+      | found _ -> upgrade peer request
+      | _ -> match first (str.bytes "application/nostr+json") (str.bytes request) with
+        | found _ ->
+          respond peer (
+            string.view
+              "HTTP/1.1 200 OK\r\nContent-Type: application/nostr+json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\n\r\n{\"name\":\"lyren-nostr-relay\",\"description\":\"Nostr relay written in Lyren\",\"supported_nips\":[11],\"software\":\"lyren-nostr-relay\",\"version\":\"0.1.0\"}"
+          )
+        | _ ->
+          respond peer (
+            string.view
+              "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
+          )
+
+let upgrade :
+  ref tcp.stream -> str ->
+    result () io_error / async, net, process, alloc, fail oom, diverge :=
+  | peer request -> match cut "Sec-WebSocket-Key: " request with
+    | some (_, after_key) -> match cut "\r\n" after_key with
+      | some (key, _) ->
+        match websocket_accept_digest "${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11" with
+          | err _     ->
+            respond peer (
+              string.view
+                "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            )
+          | ok accept ->
+            respond peer (
+              string.view
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n"
+            )
+      | _ ->
+        respond peer (
+          string.view
+            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+    | _ ->
+      respond peer (
+        string.view
+          "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+      )
+
+let respond : ref tcp.stream -> str -> result () io_error / async, net, diverge :=
+  | peer body -> match tcp.write peer (str.bytes body) with
+    | err e -> err e
+    | ok _  -> ok ()

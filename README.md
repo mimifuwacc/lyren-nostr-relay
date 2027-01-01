@@ -1,21 +1,22 @@
 # Lyren Nostr Relay
 
-A Nostr relay implemented in Lyren.
+A Nostr relay implementation in Lyren.
 
 ## Run
 
-Install the Lyren toolchain and run:
+Install the Lyren toolchain, then run the `relay` binary target:
 
 ```sh
-lyr run relay.lyr
+lyr run --bin relay
 ```
 
-The relay listens on `127.0.0.1:8080` by default.
-The cryptographic helpers use `openssl` and `xxd` from `PATH`.
+The server listens on `127.0.0.1:8080`. Event ID and BIP-340 verification use
+`openssl` and `xxd` from `PATH`.
 
 ## Protocol support
 
-The executable serves NIP-11 relay information over HTTP. The `crypto.lyr` and
-`protocol.lyr` modules implement NIP-01 event ID and BIP-340 signature validation.
-WebSocket framing, command routing, subscriptions, and event storage remain to be
-integrated, so the executable is not yet a NIP-01 relay.
+The server returns NIP-11 relay information when the request accepts
+`application/nostr+json`, responds to CORS preflight requests, and performs the
+WebSocket HTTP upgrade handshake. The `crypto.lyr` and `protocol.lyr` modules
+parse, canonicalize, and verify NIP-01 events. WebSocket frame handling, NIP-01
+command routing, subscriptions, and persistent event storage are still in progress.

@@ -1,3 +1,9 @@
-let env.std.build.(full, package)
+let env.std.build.(binary, full, lib, package)
 
-let {pub} project := package (dialect := full,)
+let crypto        := lib (name := "crypto")
+
+let protocol      := lib (name := "protocol", deps := [crypto])
+
+let relay         := binary (name := "relay", source := "relay.lyr", deps := [protocol])
+
+let {pub} project := package (targets := [crypto, protocol, relay], dialect := full)
