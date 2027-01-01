@@ -6,7 +6,6 @@ let env.package.src.relay.commands.(command_name, event_body, subscription_id_is
 let env.package.src.relay.bus.(publish, register, run)
 let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_control_payload, encode_control_payload)
 let env.package.src.relay.websocket_frames.(read_websocket_frame, websocket_message)
-let env.package.src.relay.websocket_output.(finish_response, respond, send_control, send_eose, send_event_line, send_notice, send_text)
 
 let env.core.(
   array.(slice, vec),
@@ -587,3 +586,143 @@ let send_subscription_events :
     | (updated, true) -> match send_event_line peer subscription (string.view raw) with
       | err cause -> err cause
       | ok _ -> send_subscription_events peer subscription updated later
+
+let send_event_line :
+  ref tcp.stream -> ref string -> str ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer subscription raw -> (
+    let prefix := str.bytes "[\"EVENT\",";
+    let middle := str.bytes ",";
+    let suffix := str.bytes "]";
+    let length := slice.len prefix + str.len (string.view subscription) + slice.len middle + str.len raw + slice.len suffix;
+    match write_event_header peer 129 length with
+      | err e -> err e
+      | ok _ -> match tcp.write peer prefix with
+        | err e -> err e
+        | ok _ -> match tcp.write peer (str.bytes (string.view subscription)) with
+          | err e -> err e
+          | ok _ -> match tcp.write peer middle with
+            | err e -> err e
+            | ok _ -> match tcp.write peer (str.bytes raw) with
+              | err e -> err e
+              | ok _ -> tcp.write peer suffix
+  )
+
+let write_event_header :
+  ref tcp.stream -> u8 -> u32 -> result () io_error / async, net, alloc, diverge :=
+  | peer opcode length -> (
+    let room := arena 10;
+    let header := mut (vec.empty_in room ());
+    let _ := vec.push opcode header;
+    match length with
+      | _ when length ≤ 125 -> (
+        let _ := vec.push (u8 length) header;
+        tcp.write peer (vec.view header)
+      )
+      | _ when length ≤ 65535 -> (
+        let _ := vec.push (u8 126) header;
+        let _ := vec.push (u8 (length >> 8 & 255)) header;
+        let _ := vec.push (u8 (length & 255)) header;
+        tcp.write peer (vec.view header)
+      )
+      | _ -> (
+        let _ := vec.push (u8 127) header;
+        let _ := vec.push (u8 0) header;
+        let _ := vec.push (u8 0) header;
+        let _ := vec.push (u8 0) header;
+        let _ := vec.push (u8 0) header;
+        let _ := vec.push (u8 (length >> 24 & 255)) header;
+        let _ := vec.push (u8 (length >> 16 & 255)) header;
+        let _ := vec.push (u8 (length >> 8 & 255)) header;
+        let _ := vec.push (u8 (length & 255)) header;
+        tcp.write peer (vec.view header)
+      )
+  )
+
+let send_control : ref tcp.stream -> u8 -> bytes -> result () io_error / async, net, alloc, diverge :=
+  | peer opcode payload -> (
+    let length := slice.len payload;
+    match write_event_header peer opcode length with
+      | err e -> err e
+      | ok _  -> tcp.write peer payload
+  )
+
+let send_eose :
+  ref tcp.stream -> ref string ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer subscription -> (
+    let prefix := str.bytes "[\"EOSE\",";
+    let suffix := str.bytes "]";
+    let length := slice.len prefix + str.len (string.view subscription) + slice.len suffix;
+    match write_event_header peer 129 length with
+      | err e -> err e
+      | ok _ -> match tcp.write peer prefix with
+        | err e -> err e
+        | ok _ -> match tcp.write peer (str.bytes (string.view subscription)) with
+          | err e -> err e
+          | ok _ -> tcp.write peer suffix
+  )
+
+let send_ok :
+  ref tcp.stream -> bytes -> bool -> str ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer id accepted reason -> (
+    let prefix := str.bytes "[\"OK\",\"";
+    let status := match accepted with
+      | true -> str.bytes "true,\""
+      | false -> str.bytes "false,\"";
+    let suffix := str.bytes "\"]";
+    let length := slice.len prefix + slice.len id + slice.len status + str.len reason + slice.len suffix;
+    match write_event_header peer 129 length with
+      | err e -> err e
+      | ok _ -> match tcp.write peer prefix with
+        | err e -> err e
+        | ok _ -> match tcp.write peer id with
+          | err e -> err e
+          | ok _ -> match tcp.write peer status with
+            | err e -> err e
+            | ok _ -> match tcp.write peer (str.bytes reason) with
+              | err e -> err e
+              | ok _ -> tcp.write peer suffix
+  )
+
+let send_notice :
+  ref tcp.stream -> string ->
+    result () io_error / async, net, alloc, fail oom, diverge :=
+  | peer text -> send_text peer "[\"NOTICE\",\"${text}\"]"
+
+let send_text :
+  ref tcp.stream -> string ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer payload when str.len (string.view payload) ≤ 125   -> (
+    let room   := arena 2;
+    let header := mut (vec.empty_in room ());
+    let _      := vec.push (u8 129) header;
+    let _      := vec.push (u8 (str.len (string.view payload) & 127)) header;
+    match tcp.write peer (vec.view header) with
+      | err e -> err e
+      | ok _  -> tcp.write peer (str.bytes (string.view payload))
+  )
+  | peer payload when str.len (string.view payload) ≤ 65535 -> (
+    let length := str.len (string.view payload);
+    let room   := arena 4;
+    let header := mut (vec.empty_in room ());
+    let _      := vec.push (u8 129) header;
+    let _      := vec.push (u8 126) header;
+    let _      := vec.push (u8 (length >> 8 & 255)) header;
+    let _      := vec.push (u8 (length & 255)) header;
+    match tcp.write peer (vec.view header) with
+      | err e -> err e
+      | ok _  -> tcp.write peer (str.bytes (string.view payload))
+  )
+  | _ _ -> ok ()
+
+let finish_response : ref tcp.stream -> str -> u32 / async, net, diverge :=
+  | peer body -> match tcp.write peer (str.bytes body) with
+    | err _ -> 0
+    | ok _  -> 0
+
+let respond : ref tcp.stream -> str -> result () io_error / async, net, diverge :=
+  | peer body -> match tcp.write peer (str.bytes body) with
+    | err e -> err e
+    | ok _  -> ok ()

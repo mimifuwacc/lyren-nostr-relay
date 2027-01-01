@@ -22,9 +22,7 @@ let websocket_payload := lib (name := "websocket_payload", source := "src/relay/
 
 let websocket_frames := lib (name := "websocket_frames", source := "src/relay/websocket_frames.lyr", deps := [websocket_payload])
 
-let websocket_output := lib (name := "websocket_output", source := "src/relay/websocket_output.lyr")
-
-let relay         := binary (name := "relay", source := "src/relay/relay.lyr", deps := [protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, websocket_output])
+let relay         := binary (name := "relay", source := "src/relay/relay.lyr", deps := [protocol, storage, filters, commands, bus, websocket_payload, websocket_frames])
 let crypto_vectors := suite (name := "crypto_vectors", source := "tests/crypto.lyr", deps := [sha1, sha256, schnorr])
 let protocol_vectors := suite (name := "protocol_vectors", source := "tests/protocol.lyr", deps := [protocol])
 let storage_vectors := suite (name := "storage_vectors", source := "tests/storage.lyr", deps := [storage])
@@ -32,4 +30,4 @@ let filter_vectors := suite (name := "filter_vectors", source := "tests/filters.
 let command_vectors := suite (name := "command_vectors", source := "tests/commands.lyr", deps := [commands])
 let websocket_payload_vectors := suite (name := "websocket_payload_vectors", source := "tests/websocket_payload.lyr", deps := [websocket_payload])
 
-let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, websocket_output, relay, crypto_vectors, protocol_vectors, storage_vectors, filter_vectors, command_vectors, websocket_payload_vectors], dialect := full)
+let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, relay, crypto_vectors, protocol_vectors, storage_vectors, filter_vectors, command_vectors, websocket_payload_vectors], dialect := full)
