@@ -261,12 +261,14 @@ let handle_event :
           | _ -> match first (str.bytes "\r") (str.bytes raw) with
             | found _ -> send_notice peer "event must use one JSON line"
             | _ -> match validate_event room raw with
-              | false -> send_notice peer "event failed NIP-01 validation"
+              | false -> match event_id raw with
+                | none -> send_notice peer "malformed event id"
+                | some id -> send_ok peer id false "invalid: event validation failed"
               | true -> match event_id raw with
                 | none -> send_notice peer "malformed event id"
                 | some id -> match save_event raw with
-                  | err _ -> send_notice peer "event storage failed"
-                  | ok _  -> send_ok peer id
+                  | err _ -> send_ok peer id false "error: event storage failed"
+                  | ok _  -> send_ok peer id true ""
     )
   )
 
@@ -681,19 +683,26 @@ let send_eose :
   | peer subscription -> send_text peer "[\"EOSE\",\"${subscription}\"]"
 
 let send_ok :
-  ref tcp.stream -> bytes ->
+  ref tcp.stream -> bytes -> bool -> str ->
     result () io_error / async, net, alloc, fail oom, diverge :=
-  | peer id -> (
+  | peer id accepted reason -> (
     let prefix := str.bytes "[\"OK\",\"";
-    let suffix := str.bytes "\",true,\"\"]";
-    let length := slice.len prefix + slice.len id + slice.len suffix;
+    let status := match accepted with
+      | true -> str.bytes "true,\""
+      | false -> str.bytes "false,\"";
+    let suffix := str.bytes "\"]";
+    let length := slice.len prefix + slice.len id + slice.len status + str.len reason + slice.len suffix;
     match write_event_header peer 129 length with
       | err e -> err e
       | ok _ -> match tcp.write peer prefix with
         | err e -> err e
-        | ok _ -> match tcp.write peer (id) with
+        | ok _ -> match tcp.write peer id with
           | err e -> err e
-          | ok _ -> tcp.write peer suffix
+          | ok _ -> match tcp.write peer status with
+            | err e -> err e
+            | ok _ -> match tcp.write peer (str.bytes reason) with
+              | err e -> err e
+              | ok _ -> tcp.write peer suffix
   )
 
 let send_notice :
