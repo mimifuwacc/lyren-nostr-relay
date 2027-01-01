@@ -384,17 +384,22 @@ let handle_request :
     ) io_error / async, net, process, alloc, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
-    | some (subscription, filters) -> match load_events () with
-      | err _ -> send_eose peer subscription
-      | ok data -> (
-        let filter_text := string.view filters;
-        let found := events_from_jsonl data;
-        let ordered := sort_events found;
-        let latest := latest_events ordered;
-        match send_subscription_events peer subscription filter_text (raw_events latest) (filter_limit filter_text) with
-          | err e -> err e
-          | ok _  -> send_eose peer subscription
-      )
+    | some (subscription, filters) -> match str.len (string.view filters) with
+      | 2 -> send_closed peer subscription "invalid: REQ requires at least one filter"
+      | _ -> match load_events () with
+        | err _ -> send_eose peer subscription
+        | ok data -> (
+          let filter_text := string.view filters;
+          let found := events_from_jsonl data;
+          let ordered := sort_events found;
+          let latest := latest_events ordered;
+          match send_subscription_events peer subscription filter_text (raw_events latest) (filter_limit filter_text) with
+            | err e -> err e
+            | ok _  -> send_eose peer subscription
+        )
+
+let send_closed : ref tcp.stream -> ref string -> string -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | peer subscription reason -> send_text peer "[\"CLOSED\",${string.view subscription},\"${reason}\"]"
 
 let request_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
   | payload -> (
