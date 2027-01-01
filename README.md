@@ -48,9 +48,15 @@ without being persisted. Matching persisted events are sent before `EOSE`. A `RE
 
 WebSocket Ping frames receive Pong replies, and Close frames are echoed before
 the connection ends. A subscription stays active after `EOSE`, accepts matching
-new events posted over the same connection, and can be cancelled with `CLOSE`.
-Cross-connection live event fanout, fragmented frames, and non-IPv4 listener
+new events posted over the same connection or another connected session, and can
+be cancelled with `CLOSE`. Each session has one writer that serializes command
+replies, control frames, and live events. Fragmented frames and non-IPv4 listener
 configuration remain incomplete.
+
+The source passes `lyr check` and the protocol, crypto, filter, storage, and
+command suites. The current Lyren Coda backend fails to generate the full relay
+binary for the Linux target with `unsupported expression`; the full runtime
+behavior has not yet been verified against a generated relay binary.
 
 ## Cryptographic assurance
 
