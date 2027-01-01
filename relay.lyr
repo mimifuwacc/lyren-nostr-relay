@@ -91,7 +91,11 @@ let route :
           "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
       )
     | _ -> match first (str.bytes "Upgrade: websocket") (str.bytes request) with
-      | found _ -> upgrade peer request
+      | found _ -> match valid_websocket_request request with
+        | true -> upgrade peer request
+        | false -> respond peer (
+          string.view "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
       | _ -> match first (str.bytes "application/nostr+json") (str.bytes request) with
         | found _ ->
           respond peer (
@@ -103,6 +107,15 @@ let route :
             string.view
               "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
           )
+
+let valid_websocket_request : str -> bool :=
+  | request -> match (
+    first (str.bytes "GET ") (str.bytes request),
+    first (str.bytes "Connection: Upgrade") (str.bytes request),
+    first (str.bytes "Sec-WebSocket-Version: 13") (str.bytes request)
+  ) with
+    | (found 0, found _, found _) -> true
+    | _ -> false
 
 let upgrade :
   ref tcp.stream -> str ->
