@@ -431,10 +431,11 @@ let handle_request :
     | some (subscription, filters) -> match load_events () with
       | err _ -> send_eose peer subscription
       | ok data -> with (alloc room) (
-        let found := collect_events room filters data 0 (str.len (string.view data)) nil;
+        let filter_text := string.view filters;
+        let found := collect_events room filter_text data 0 (str.len (string.view data)) nil;
         let ordered := list.sort stored_order found;
         let latest := retain_replaceable ordered nil;
-        match send_stored_events peer subscription latest (filter_limit filters) with
+        match send_stored_events peer subscription latest (filter_limit filter_text) with
           | err e -> err e
           | ok _  -> send_eose peer subscription
       )
@@ -533,18 +534,14 @@ let send_stored_events :
     | err e -> err e
     | ok _  -> send_stored_events peer subscription later (remaining - 1)
 
-let request_parts : str -> option (string, str) / alloc, fail oom :=
-  | payload -> match cut "[\"REQ\",\"" payload with
-    | none -> none
-    | some (_, after_name) -> match cut "\"" after_name with
-      | none -> none
-      | some (id, rest) -> match event_span (str.bytes rest) with
-        | none -> none
-        | some (start, end_at) -> match str.from_utf8 (
-          take (end_at - start) (drop start (str.bytes rest))
-        ) with
-          | err _ -> none
-          | ok _  -> some ("${id}", rest)
+let request_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
+  | payload -> (
+    let command := json.parse payload;
+    match command with
+      | json.items (cons (json.text "REQ", cons (json.text id, filters))) ->
+        some (json.encode (json.text id), json.encode (json.items filters))
+      | _ -> none
+  )
 
 let filter_limit : str -> u32 / alloc, fail oom, fail problem :=
   | filters -> max_filter_limit filters 0 (str.len filters) 0
@@ -780,8 +777,8 @@ let send_event_line :
   ref tcp.stream -> ref string -> str ->
     result () io_error / async, net, alloc, fail oom, diverge :=
   | peer subscription raw -> (
-    let prefix := str.bytes "[\"EVENT\",\"";
-    let middle := str.bytes "\",";
+    let prefix := str.bytes "[\"EVENT\",";
+    let middle := str.bytes ",";
     let suffix := str.bytes "]";
     let length := slice.len prefix + str.len (string.view subscription) + slice.len middle + str.len raw + slice.len suffix;
     match write_event_header peer 129 length with
@@ -869,7 +866,7 @@ let send_eose :
   ref tcp.stream -> ref string ->
     result () io_error / async, net, alloc, fail oom, diverge :=
   | peer subscription -> (
-    let prefix := str.bytes "[\"EOSE\",\"";
+    let prefix := str.bytes "[\"EOSE\",";
     let suffix := str.bytes "]";
     let length := slice.len prefix + str.len (string.view subscription) + slice.len suffix;
     match write_event_header peer 129 length with
