@@ -11,7 +11,11 @@ handles the append-only event log. The package graph is declared in
 
 ## Build and run
 
-Install the Lyren toolchain and check the relay source:
+Enter the pinned Nix development environment with `nix develop`, or install
+direnv and run `direnv allow` once to activate it when entering the directory.
+The shell provides Lyren, OpenSSL, and `xxd`.
+
+Check the relay source:
 
 ```sh
 lyr check relay.lyr
