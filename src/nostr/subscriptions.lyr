@@ -1,5 +1,5 @@
 // NIP-01 historical subscription event filtering and WebSocket writes.
-let env.package.filters.(raw_event_matches_any_filter)
+let env.package.src.nostr.filters.(raw_event_matches_any_filter)
 
 let env.core.(
   array.(slice, vec),

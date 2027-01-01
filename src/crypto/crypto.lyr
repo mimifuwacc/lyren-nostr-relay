@@ -1,0 +1,22 @@
+// Lyren SHA digests and BIP-340 verification.
+let env.package.src.crypto.sha1.(digest)
+let env.package.src.crypto.sha256.(sha256_hex)
+let env.package.src.crypto.schnorr.(verify_schnorr)
+
+let env.core. (
+  bool.(bool, false),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom, zero_divisor),
+  mem.(alloc),
+  text.(str, string),
+)
+
+let {pub} sha1_base64 : str -> string / alloc, state, fail oom, fail bounds, diverge :=
+  | text -> digest text
+
+let {pub} verify_event :
+  str -> str -> str -> string ->
+    bool / alloc, state, fail oom, fail bounds, fail zero_divisor, diverge :=
+  | pubkey id signature canonical -> match sha256_hex (string.view canonical) with
+    | actual when string.view actual = id -> verify_schnorr pubkey id signature
+    | _ -> false

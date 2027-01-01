@@ -1,0 +1,158 @@
+// SHA-1 and Base64 digest helpers implemented in Lyren for the WebSocket handshake.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32, u64),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.base64, encoding.base64.(standard), slice, vec.(push, truncate))
+
+let {pub} digest : str -> string / alloc, state, fail oom, fail bounds, diverge :=
+  | input -> (
+    let room := arena 2097152;
+    let message := str.bytes input;
+    let padded := mut (vec.empty_in room ());
+    let state := mut (vec.empty_in room ());
+    let schedule := mut (vec.empty_in room ());
+    append_message message 0 padded;
+    pad_message (u64 (slice.len message) * 8) padded;
+    init_state state;
+    compress_blocks 0 (div (vec.len padded) 64) padded state schedule;
+    let digest := mut (vec.empty_in room ());
+    write_state 0 state digest;
+    base64.encode base64.standard (vec.view digest)
+  )
+
+let append_message : bytes -> u32 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | source at destination when at < slice.len source -> (
+    let _ := vec.push source[at] destination;
+    append_message source (at + 1) destination
+  )
+  | _ _ _ -> ()
+
+let pad_message : u64 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | bit_length message -> (
+    let _ := vec.push (u8 128) message;
+    pad_to_length message;
+    append_length 0 bit_length message
+  )
+
+let pad_to_length : mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | message when vec.len message & 63 = 56 -> ()
+  | message -> (
+    let _ := vec.push (u8 0) message;
+    pad_to_length message
+  )
+
+let append_length : u32 -> u64 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | 8 _ _ -> ()
+  | byte bit_length message -> (
+    let next := match byte with
+      | 0 -> u8 (bit_length >> 56 & 255)
+      | 1 -> u8 (bit_length >> 48 & 255)
+      | 2 -> u8 (bit_length >> 40 & 255)
+      | 3 -> u8 (bit_length >> 32 & 255)
+      | 4 -> u8 (bit_length >> 24 & 255)
+      | 5 -> u8 (bit_length >> 16 & 255)
+      | 6 -> u8 (bit_length >> 8 & 255)
+      | _ -> u8 (bit_length & 255);
+    let _ := vec.push next message;
+    append_length (byte + 1) bit_length message
+  )
+
+let init_state : mut (vec u32) -> () / alloc, state, fail oom, diverge :=
+  | state -> (
+    let _ := vec.push 0x67452301 state;
+    let _ := vec.push 0xefcdab89 state;
+    let _ := vec.push 0x98badcfe state;
+    let _ := vec.push 0x10325476 state;
+    let _ := vec.push 0xc3d2e1f0 state;
+    ()
+  )
+
+let compress_blocks : u32 -> u32 -> mut (vec u8) -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, state, fail oom, fail bounds, diverge :=
+  | block count message state schedule when block < count -> (
+    vec.truncate 0 schedule;
+    load_words 0 (block * 64) message schedule;
+    extend_words 16 schedule;
+    let working := mut (vec.empty ());
+    copy_words 0 5 state working;
+    compress_round 0 working schedule;
+    add_words 0 5 state working;
+    compress_blocks (block + 1) count message state schedule
+  )
+  | _ _ _ _ _ -> ()
+
+let copy_words : u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | index count source target when index < count -> (
+    let _ := vec.push source[index] target;
+    copy_words (index + 1) count source target
+  )
+  | _ _ _ _ -> ()
+
+let add_words : u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> () / state, fail bounds, diverge :=
+  | index count target working when index < count -> (
+    target[index] := target[index] + working[index];
+    add_words (index + 1) count target working
+  )
+  | _ _ _ _ -> ()
+
+let load_words : u32 -> u32 -> mut (vec u8) -> mut (vec u32) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | 16 _ _ _ -> ()
+  | index start message schedule -> (
+    let at := start + index * 4;
+    let word := u32 message[at] << 24 | u32 message[at + 1] << 16 | u32 message[at + 2] << 8 | u32 message[at + 3];
+    let _ := vec.push word schedule;
+    load_words (index + 1) start message schedule
+  )
+
+let extend_words : u32 -> mut (vec u32) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | 80 _ -> ()
+  | index schedule -> (
+    let word := schedule[index - 3] ^ schedule[index - 8] ^ schedule[index - 14] ^ schedule[index - 16];
+    let _ := vec.push (rotate_left word 1) schedule;
+    extend_words (index + 1) schedule
+  )
+
+let compress_round : u32 -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, state, fail oom, fail bounds, diverge :=
+  | 80 state _ -> ()
+  | round state schedule -> (
+    let a := state[0];
+    let b := state[1];
+    let c := state[2];
+    let d := state[3];
+    let e := state[4];
+    let (function, constant) := match round with
+      | _ when round < 20 -> ((b & c) | ((b ^ 4294967295) & d), u32 0x5a827999)
+      | _ when round < 40 -> (b ^ c ^ d, u32 0x6ed9eba1)
+      | _ when round < 60 -> ((b & c) | (b & d) | (c & d), u32 0x8f1bbcdc)
+      | _ -> (b ^ c ^ d, u32 0xca62c1d6);
+    let next := rotate_left a 5 + function + e + constant + schedule[round];
+    state[0] := next;
+    state[1] := a;
+    state[2] := rotate_left b 30;
+    state[3] := c;
+    state[4] := d;
+    compress_round (round + 1) state schedule
+  )
+
+let rotate_left : u32 -> u32 -> u32 :=
+  | value count when 0 < count ∧ count < 32 -> ((value << count) | (value >> (32 - count)))
+  | value _ -> value
+
+let write_state : u32 -> mut (vec u32) -> mut (vec u8) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | 5 _ _ -> ()
+  | index state output -> (
+    let word := state[index];
+    let _ := vec.push (u8 (word >> 24 & 255)) output;
+    let _ := vec.push (u8 (word >> 16 & 255)) output;
+    let _ := vec.push (u8 (word >> 8 & 255)) output;
+    let _ := vec.push (u8 (word & 255)) output;
+    write_state (index + 1) state output
+  )

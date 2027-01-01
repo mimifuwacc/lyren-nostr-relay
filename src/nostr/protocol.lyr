@@ -1,11 +1,10 @@
 // NIP-01 event parsing, canonicalization, and cryptographic validation.
-let env.package.crypto.(sha1_base64, verify_event)
-
+let env.package.src.crypto.crypto.(sha1_base64, verify_event)
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail),
-  failure.(oom, zero_divisor),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom, zero_divisor),
   mem.(alloc, provider, ref),
   num.(i64, u8, u32),
   option.(none, option, some),
@@ -14,7 +13,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
-  encoding.json, encoding.json.(json, problem),
+  encoding.json.(json, problem),
   list.(cons, list, nil),
   slice,
   slice.(drop, take),
@@ -37,25 +36,25 @@ let {pub} event := (
 let {pub} checked_event :
   str ->
     option event
-      / alloc, async, process, diverge, fail oom, fail problem, fail zero_divisor :=
+      / alloc, async, process, state, diverge, fail oom, fail bounds, fail problem, fail zero_divisor :=
   | source -> (
     let value := json.parse source;
     read_event value source
   )
 
-let {pub} event_is_valid : provider -> str -> bool / alloc, async, process, fail oom, fail problem, fail zero_divisor, diverge :=
+let {pub} event_is_valid : provider -> str -> bool / alloc, async, process, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | room source -> match with (alloc room) (checked_event source) with
     | some _ -> true
     | none -> false
 
 let read_event :
   ref json -> str ->
-    option event / alloc, fail oom, async, process, diverge, fail zero_divisor :=
+    option event / alloc, fail oom, async, process, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source -> finish_event value source
 
 let finish_event :
   ref json -> str ->
-    option event / alloc, fail oom, async, process, diverge, fail zero_divisor :=
+    option event / alloc, fail oom, async, process, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source ->
     match (
       text_field value "id",
@@ -83,7 +82,7 @@ let finish_event :
       | _ -> none
 
 let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> ref json -> string -> string ->
-    option event / alloc, async, process, diverge, fail oom, fail zero_divisor :=
+    option event / alloc, async, process, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
   | value source id pubkey created_at kind tags_json content signature -> (
     let tags_text := json.encode tags_json;
     let canonical :=
@@ -94,7 +93,7 @@ let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> re
   )
 
 let verify_canonical_event : ref string -> ref string -> ref string -> string -> bool /
-  async, process, alloc, diverge, fail oom, fail zero_divisor :=
+  async, process, alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
   | pubkey id signature canonical -> verify_event
     (string.view pubkey)
     (string.view id)

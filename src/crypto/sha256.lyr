@@ -1,0 +1,226 @@
+// SHA-256 and hexadecimal digest helpers implemented in Lyren.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, provider),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.hex, encoding.hex.(letters), slice, vec.(push, truncate))
+
+let round_constants := "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2"
+
+let {pub} sha256_hex : str -> string / alloc, fail oom, fail bounds, state, diverge :=
+  | input -> (
+    let room := arena 2097152;
+    let message := str.bytes input;
+    let padded := mut (vec.empty_in room ());
+    let state := mut (vec.empty_in room ());
+    let schedule := mut (vec.empty_in room ());
+    append_message message 0 padded;
+    pad_message (u64 (slice.len message) * 8) padded;
+    init_state state;
+    compress_blocks 0 (div (vec.len padded) 64) padded state schedule;
+    let digest := mut (vec.empty_in room ());
+    write_state 0 state digest;
+    hex.encode hex.lower (vec.view digest)
+  )
+
+let {pub} sha256_hex_from_hex : str -> string / alloc, fail oom, fail bounds, state, diverge :=
+  | input -> (
+    let room := arena 2097152;
+    let message := mut (vec.empty_in room ());
+    let state := mut (vec.empty_in room ());
+    let schedule := mut (vec.empty_in room ());
+    let source := str.bytes input;
+    decode_hex 0 source message;
+    pad_message (u64 (vec.len message) * 8) message;
+    init_state state;
+    compress_blocks 0 (div (vec.len message) 64) message state schedule;
+    let digest := mut (vec.empty_in room ());
+    write_state 0 state digest;
+    hex.encode hex.lower (vec.view digest)
+  )
+
+let decode_hex : u32 -> bytes -> mut (vec u8) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | at source destination when at + 1 < slice.len source -> (
+    let high := decode_digit source[at];
+    let low := decode_digit source[at + 1];
+    let _ := vec.push (high * u8 16 + low) destination;
+    decode_hex (at + 2) source destination
+  )
+  | _ _ _ -> ()
+
+let decode_digit : u8 -> u8 :=
+  | digit when 48 ≤ digit ∧ digit ≤ 57 -> digit - 48
+  | digit when 97 ≤ digit ∧ digit ≤ 102 -> digit - 87
+  | digit when 65 ≤ digit ∧ digit ≤ 70 -> digit - 55
+  | _ -> 0
+
+let append_message : bytes -> u32 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | source at destination when at < slice.len source -> (
+    let _ := vec.push source[at] destination;
+    append_message source (at + 1) destination
+  )
+  | _ _ _ -> ()
+
+let pad_message : u64 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | bit_length message -> (
+    let _ := vec.push (u8 128) message;
+    pad_to_length message;
+    append_length 0 bit_length message
+  )
+
+let pad_to_length : mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | message when vec.len message & 63 = 56 -> ()
+  | message -> (
+    let _ := vec.push (u8 0) message;
+    pad_to_length message
+  )
+
+let append_length : u32 -> u64 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | 8 _ _ -> ()
+  | byte bit_length message -> (
+    let next := match byte with
+      | 0 -> u8 (bit_length >> 56 & 255)
+      | 1 -> u8 (bit_length >> 48 & 255)
+      | 2 -> u8 (bit_length >> 40 & 255)
+      | 3 -> u8 (bit_length >> 32 & 255)
+      | 4 -> u8 (bit_length >> 24 & 255)
+      | 5 -> u8 (bit_length >> 16 & 255)
+      | 6 -> u8 (bit_length >> 8 & 255)
+      | _ -> u8 (bit_length & 255);
+    let _ := vec.push next message;
+    append_length (byte + 1) bit_length message
+  )
+
+let init_state : mut (vec u32) -> () / alloc, state, fail oom, diverge :=
+  | state -> (
+    let _ := vec.push 0x6a09e667 state;
+    let _ := vec.push 0xbb67ae85 state;
+    let _ := vec.push 0x3c6ef372 state;
+    let _ := vec.push 0xa54ff53a state;
+    let _ := vec.push 0x510e527f state;
+    let _ := vec.push 0x9b05688c state;
+    let _ := vec.push 0x1f83d9ab state;
+    let _ := vec.push 0x5be0cd19 state;
+    ()
+  )
+
+let compress_blocks : u32 -> u32 -> mut (vec u8) -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, state, fail oom, fail bounds, diverge :=
+  | block count message state schedule when block < count -> (
+    vec.truncate 0 schedule;
+    load_words 0 (block * 64) message schedule;
+    extend_words 16 schedule;
+    let working := mut (vec.empty ());
+    copy_words 0 8 state working;
+    let _ := compress_round 0 working schedule;
+    add_words 0 8 state working;
+    compress_blocks (block + 1) count message state schedule
+  )
+  | _ _ _ _ _ -> ()
+
+let copy_words : u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | index count source target when index < count -> (
+    let _ := vec.push source[index] target;
+    copy_words (index + 1) count source target
+  )
+  | _ _ _ _ -> ()
+
+let add_words : u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> () / state, fail bounds, diverge :=
+  | index count target working when index < count -> (
+    target[index] := target[index] + working[index];
+    add_words (index + 1) count target working
+  )
+  | _ _ _ _ -> ()
+
+let load_words : u32 -> u32 -> mut (vec u8) -> mut (vec u32) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | 16 _ _ _ -> ()
+  | index start message schedule -> (
+    let at := start + index * 4;
+    let word := u32 message[at] << 24 | u32 message[at + 1] << 16 | u32 message[at + 2] << 8 | u32 message[at + 3];
+    let _ := vec.push word schedule;
+    load_words (index + 1) start message schedule
+  )
+
+let extend_words : u32 -> mut (vec u32) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | 64 _ -> ()
+  | index schedule -> (
+    let left := schedule[index - 15];
+    let right := schedule[index - 2];
+    let small0 := rotate_right left 7 ^ rotate_right left 18 ^ (left >> 3);
+    let small1 := rotate_right right 17 ^ rotate_right right 19 ^ (right >> 10);
+    let word := schedule[index - 16] + small0 + schedule[index - 7] + small1;
+    let _ := vec.push word schedule;
+    extend_words (index + 1) schedule
+  )
+
+let compress_round : u32 -> mut (vec u32) -> mut (vec u32) ->
+    () / alloc, state, fail oom, fail bounds, diverge :=
+  | 64 state schedule -> ()
+  | round state schedule -> (
+    let a := state[0];
+    let b := state[1];
+    let c := state[2];
+    let d := state[3];
+    let e := state[4];
+    let f := state[5];
+    let g := state[6];
+    let h := state[7];
+    let big1 := rotate_right e 6 ^ rotate_right e 11 ^ rotate_right e 25;
+    let choice := (e & f) ^ ((e ^ 4294967295) & g);
+    let constant := round_constant round;
+    let t1 := h + big1 + choice + constant + schedule[round];
+    let big0 := rotate_right a 2 ^ rotate_right a 13 ^ rotate_right a 22;
+    let majority := (a & b) ^ (a & c) ^ (b & c);
+    let t2 := big0 + majority;
+    state[0] := t1 + t2;
+    state[1] := a;
+    state[2] := b;
+    state[3] := c;
+    state[4] := d + t1;
+    state[5] := e;
+    state[6] := f;
+    state[7] := g;
+    compress_round (round + 1) state schedule
+  )
+
+let round_constant : u32 -> u32 :=
+  | round -> (
+    let data := str.bytes round_constants;
+    hex_byte_at data (round * 8) << 24
+      | hex_byte_at data (round * 8 + 2) << 16
+      | hex_byte_at data (round * 8 + 4) << 8
+      | hex_byte_at data (round * 8 + 6)
+  )
+
+let hex_byte_at : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data ∧ at + 1 < slice.len data ->
+    hex_digit data[at] * 16 + hex_digit data[at + 1]
+  | _ _ -> 0
+
+let hex_digit : u8 -> u32 :=
+  | digit when 48 ≤ digit ∧ digit ≤ 57 -> u32 digit - 48
+  | digit when 97 ≤ digit ∧ digit ≤ 102 -> u32 digit - 87
+  | digit when 65 ≤ digit ∧ digit ≤ 70 -> u32 digit - 55
+  | _ -> 0
+
+let rotate_right : u32 -> u32 -> u32 :=
+  | value count when 0 < count ∧ count < 32 -> ((value >> count) | (value << (32 - count)))
+  | value _ -> value
+
+let write_state : u32 -> mut (vec u32) -> mut (vec u8) -> () / alloc, state, fail oom, fail bounds, diverge :=
+  | 8 _ _ -> ()
+  | index state output -> (
+    let word := state[index];
+    let _ := vec.push (u8 (word >> 24 & 255)) output;
+    let _ := vec.push (u8 (word >> 16 & 255)) output;
+    let _ := vec.push (u8 (word >> 8 & 255)) output;
+    let _ := vec.push (u8 (word & 255)) output;
+    write_state (index + 1) state output
+  )

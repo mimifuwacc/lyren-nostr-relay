@@ -1,5 +1,5 @@
 // Append-only JSONL event storage shared by the relay command handlers.
-let env.package.protocol.(event_id, event_integer_field, event_kind, event_pubkey)
+let env.package.src.nostr.protocol.(event_id, event_integer_field, event_kind, event_pubkey)
 
 let env.core.(
   arith.(div, mod),

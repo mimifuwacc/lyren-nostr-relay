@@ -1,8 +1,8 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
-let env.package.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
-let env.package.storage.(load_events, save_event, events_from_jsonl, sort_events, latest_events, raw_events)
-let env.package.filters.(event_span, filter_limit)
-let env.package.subscriptions.(send_subscription_events, write_event_header)
+let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest)
+let env.package.src.nostr.storage.(load_events, save_event, events_from_jsonl, sort_events, latest_events, raw_events)
+let env.package.src.nostr.filters.(event_span, filter_limit)
+let env.package.src.nostr.subscriptions.(send_subscription_events, write_event_header)
 
 let env.core.(
   array.(slice, vec),
@@ -124,18 +124,14 @@ let upgrade :
   | peer request -> match cut "Sec-WebSocket-Key: " request with
     | some (_, after_key) -> match cut "\r\n" after_key with
       | some (key, _) ->
-        match websocket_accept_digest "${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11" with
-          | err _     ->
-            respond peer (
-              string.view
-                "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-            )
-          | ok accept ->
-            match respond peer (
-              string.view "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n"
-            ) with
-              | err e -> err e
-              | ok _  -> websocket_session peer
+        (
+        let accept := websocket_accept_digest (string.view "${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        match respond peer (
+          string.view "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n"
+        ) with
+          | err e -> err e
+          | ok _  -> websocket_session peer
+        )
       | _ ->
         respond peer (
           string.view
@@ -296,7 +292,7 @@ let handle_event :
 
 let handle_event_line :
   ref tcp.stream -> provider -> str ->
-    result () io_error / async, net, process, alloc, state, fail oom, fail problem, fail zero_divisor, diverge :=
+    result () io_error / async, net, process, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | peer room raw -> match first (str.bytes "\n") (str.bytes raw) with
     | found _ -> send_notice peer "event must use one JSON line"
     | _ -> match first (str.bytes "\r") (str.bytes raw) with
@@ -348,7 +344,7 @@ let persist_event :
     | ok _  -> send_ok peer id true ""
 
 let validate_event :
-  provider -> str -> bool / alloc, async, process, fail oom, fail problem, fail zero_divisor, diverge :=
+  provider -> str -> bool / alloc, async, process, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | room raw -> event_is_valid room raw
 
 let byte_is : bytes -> u32 -> u8 -> bool :=
