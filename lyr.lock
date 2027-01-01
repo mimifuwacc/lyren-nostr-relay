@@ -9,13 +9,17 @@ library	protocol	protocol.lyr
 depends	protocol	//package:crypto
 library	storage	storage.lyr
 library	filters	filters.lyr
+library	subscriptions	subscriptions.lyr
+depends	subscriptions	//package:filters
 binary	relay	relay.lyr
 depends	relay	//package:protocol
 depends	relay	//package:storage
 depends	relay	//package:filters
-input	.config.lyr	461	2700490691.890480677
-input	./crypto.lyr	12044	1368921718.774835792
+depends	relay	//package:subscriptions
+input	.config.lyr	562	1230712463.1474337539
+input	./crypto.lyr	11990	2571007698.2682306840
 input	./protocol.lyr	10311	3431079371.3004532981
 input	./storage.lyr	962	722931499.4194225219
 input	./filters.lyr	12247	4068491401.1852000779
-input	./relay.lyr	35311	3691724184.243341966
+input	./subscriptions.lyr	3542	1324534424.3466586878
+input	./relay.lyr	32016	789912444.799002000

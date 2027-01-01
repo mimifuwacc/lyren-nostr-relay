@@ -15,8 +15,7 @@ let env.core.(
 )
 
 let env.std.(
-  cmp,
-  cmp.(equal, greater, less, texts),
+  cmp, cmp.(equal, less),
   host.(finished, io_error, tool, with_argument, with_input),
   list.(cons, nil),
   process, slice,
@@ -42,9 +41,8 @@ let {pub} verify_event :
     bool / async, process, alloc, diverge, fail oom, fail zero_divisor :=
   | pubkey id signature canonical -> match sha256_hex canonical with
     | err _     -> false
-    | ok actual -> match cmp.texts (string.view actual) id with
-      | equal -> verify_schnorr pubkey id signature
-      | _     -> false
+    | ok actual when string.view actual = id -> verify_schnorr pubkey id signature
+    | ok _ -> false
 
 let hash_hex :
   string -> string -> result string io_error / async, process, alloc, fail oom :=

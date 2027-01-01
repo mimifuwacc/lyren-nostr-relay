@@ -8,6 +8,8 @@ A Nostr relay implementation in Lyren.
 and validates events, `crypto.lyr` handles hashes and BIP-340 checks,
 `filters.lyr` evaluates NIP-01 filters, and `storage.lyr` handles the
 append-only event log. The package graph is declared in `.config.lyr`.
+The `subscriptions.lyr` module filters stored events and writes WebSocket
+subscription frames.
 
 ## Build and run
 
