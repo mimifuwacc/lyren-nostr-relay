@@ -30,7 +30,9 @@ depends	crypto_vectors	//package:sha256
 depends	crypto_vectors	//package:schnorr
 suite	protocol_vectors	tests/protocol.lyr
 depends	protocol_vectors	//package:protocol
-input	.config.lyr	1356	1285477341.3225256955
+suite	storage_vectors	tests/storage.lyr
+depends	storage_vectors	//package:storage
+input	.config.lyr	1480	3298767780.747196178
 input	./src/crypto/sha1.lyr	5875	2147490886.324618188
 input	./src/crypto/sha256.lyr	8766	2804632972.2964762998
 input	./src/crypto/schnorr.lyr	9425	2001098228.3891032046
@@ -42,3 +44,4 @@ input	./src/nostr/subscriptions.lyr	3531	1261957606.811046766
 input	./src/relay/relay.lyr	26916	3871759169.177408531
 input	./tests/crypto.lyr	4506	1698618761.3106722001
 input	./tests/protocol.lyr	496	1536595478.1254565618
+input	./tests/storage.lyr	520	986437264.495572670

@@ -1,0 +1,13 @@
+// JSONL event log parsing starts empty and ignores empty records.
+let env.package.src.nostr.storage.(events_from_jsonl)
+let env.core.(bool.(bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), text.(str, string))
+let env.std.(list, list.(list, cons, nil), testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "returns no events for an empty log"
+      expect "${empty (events_from_jsonl (string.copy ""))}" "true"
+
+let empty : ref (list a) -> bool :=
+  | nil -> true
+  | _ -> false
