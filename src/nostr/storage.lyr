@@ -167,11 +167,17 @@ let find_d_tag : ref (list json) -> option string / alloc, fail oom :=
 
 let retain_replaceable : list stored_event -> list stored_event -> list stored_event / alloc, fail oom :=
   | nil retained -> list.reverse retained
-  | (cons (event, rest)) retained -> match replaceable_kind event.kind with
-    | false -> retain_replaceable rest (cons (event, retained))
-    | true -> match has_replaceable_key event.kind (string.view event.pubkey) (string.view event.d) retained with
-      | true -> retain_replaceable rest retained
+  | (cons (event, rest)) retained -> match has_event_id (string.view event.id) retained with
+    | true -> retain_replaceable rest retained
+    | false -> match replaceable_kind event.kind with
       | false -> retain_replaceable rest (cons (event, retained))
+      | true -> match has_replaceable_key event.kind (string.view event.pubkey) (string.view event.d) retained with
+        | true -> retain_replaceable rest retained
+        | false -> retain_replaceable rest (cons (event, retained))
+
+let has_event_id : str -> ref (list stored_event) -> bool :=
+  | _ nil -> false
+  | id (cons (prior, rest)) -> same_text id (string.view prior.id) ∨ has_event_id id rest
 
 let replaceable_kind : i64 -> bool :=
   | kind -> decide_bool (kind = 0) ∨ decide_bool (kind = 3)
