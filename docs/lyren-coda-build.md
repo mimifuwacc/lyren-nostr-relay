@@ -124,11 +124,13 @@ library's `pair` body calls `pair_peers ()`, which reaches the tagged Coda
 branch above. The same call without those three provider groups builds, and
 the three imports without calling `pair` build. In the full relay, `pair ()`
 appears at the startup path and in `upgrade`; the `@2446` offset does not
-distinguish which call is being lowered. The compiler evidence does not yet
-identify a more specific source construct inside `pair ()`, nor explain why
-the provider graph prevents `line_reserved` from being recorded. So the
-diagnosis is the Coda lowering/capability path, not a claim that a particular
-relay expression or the `send` body is unsupported.
+distinguish which call is being lowered. The source expression is identified:
+`pair_peers ()` in the standard library's `pair` body
+(`std/next/channel.lyr`), reached by each relay `pair ()` call. What remains
+unidentified is why this provider graph reaches the lowering without
+`line_reserved` recorded. So this is a diagnosis of the Coda
+lowering/capability failure, not a claim that the relay `send` body is
+unsupported.
 
 As a diagnostic only, recording `line_reserved` unconditionally during
 `link_prepare` in the scratch compiler lets the channel unit get past this
