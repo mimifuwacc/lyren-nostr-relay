@@ -15,7 +15,7 @@ A Nostr relay implemented in Lyren.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
-- `tests/protocol.lyr` checks malformed event rejection and RFC 6455 client keys.
+- `tests/protocol.lyr` checks signed event verification, malformed event rejection, and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `tests/http_headers.lyr` checks bounded HTTP header reads.
 - `tests/websocket_frames.lyr` checks the advertised WebSocket payload limit.

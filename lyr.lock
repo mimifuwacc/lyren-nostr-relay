@@ -73,7 +73,7 @@ input	./src/relay/http_headers.lyr	5037	3429303077.4021691315
 input	./src/relay/info.lyr	365	768204116.1937675188
 input	./src/relay/relay.lyr	31069	1541681230.3191073236
 input	./tests/crypto.lyr	6986	4084124428.2150341262
-input	./tests/protocol.lyr	3072	4011725048.2987835730
+input	./tests/protocol.lyr	4275	3560553070.2093591104
 input	./tests/storage.lyr	3935	814551977.2879300969
 input	./tests/filters.lyr	6211	3574944799.3251695071
 input	./tests/commands.lyr	2346	3933917927.3705896431

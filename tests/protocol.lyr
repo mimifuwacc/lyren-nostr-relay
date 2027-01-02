@@ -8,6 +8,10 @@ let main :=
     with it "rejects a malformed event object"
       let room := arena 65536
       expect "${event_is_valid room "{}"}" "false"
+    with it "validates a complete signed NIP-01 event"
+      expect "${signed_event_is_valid "Hello, Nostr! This is my first note."}" "true"
+    with it "rejects a signed NIP-01 event after its content changes"
+      expect "${signed_event_is_valid "Hello Nostr! This is my first note."}" "false"
     with it "reads event ids only from top-level JSON members"
       expect "${top_level_id_is_selected "{\"extension\":{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"}" "true"
     with it "decodes escaped event id fields and values"
@@ -31,6 +35,16 @@ let top_level_id_is_selected : str -> bool / alloc, fail oom, fail problem :=
   | raw -> match event_id raw with
     | some id -> decide_bool (string.view id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     | none -> false
+
+let signed_event_is_valid : str -> bool / alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | content -> (
+    let raw := signed_nip01_event content;
+    event_is_valid (arena 65536) (string.view raw)
+  )
+
+let signed_nip01_event : str -> string / alloc, fail oom :=
+  // Signed event example: https://nostr.co.uk/nips/nip-01/.
+  | content -> "{\"id\":\"56fbaf5c6bc052bfb8c4105a2bee7f1ab765ecf81a191adafa849974f59f7cca\",\"pubkey\":\"7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e\",\"created_at\":1673347337,\"kind\":1,\"tags\":[[\"e\",\"6b4d8b6f613a1f31058c3f84c58a41edc097a0db0c2225b112c8c37aefda1240\"],[\"p\",\"362d92d76c9bae699b6adaa2e575ea109d0b45b5ef2e0b5e7cc947584392b5bc\"]],\"content\":\"${content}\",\"sig\":\"bea4cf329b45f67593a1d941bb3696271813a12c96eb17f7f9808f342d7d1a98a2f0cc599eb6414b16bf3af3e52bf9bc55ceb370ca8e5497deaa74861933cfc3\"}"
 
 let escaped_id_is_normalized : str -> bool / alloc, fail oom, fail problem :=
   | raw -> match event_id raw with
