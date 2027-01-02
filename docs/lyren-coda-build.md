@@ -71,14 +71,16 @@ diagnostic. This shows that the handler call body is not required to reproduce
 the failure when the event-ingest module is part of the imported graph.
 
 The offset does not safely map to a source byte or a particular expression.
-In an independent scratch copy, replacing the entire `handle_event_line` body
-with `ok ()` still leaves the no-op probe failing with `unsupported
-expression@2446`. Adding declarations before the corresponding location in
-that scratch module also leaves the offset unchanged. Replacing the tuple
-match with nested matches does not change the failure either. These results
-show that the diagnostic needs to be
-traced inside Coda or split by compilation unit; they do not identify the
-unsupported source construct.
+In an independent scratch package, the event-ingest module was reduced to its
+imports and the public `handle_event_line` signature, with a body of `ok ()`.
+The effectful signature still makes the no-op probe fail. Changing only that
+export to the pure type `ref line -> line -> str -> ()` makes it build. The
+failure is therefore tied to the effectful export type or its interaction with
+the imported dependency graph, rather than the handler implementation body.
+The reduced module is 1,119 bytes, yet the diagnostic remains
+`unsupported expression@2446`; that number is not a byte offset into this
+source file. Replacing the tuple match with nested matches also does not
+change the failure. The exact unsupported Coda form remains unidentified.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
