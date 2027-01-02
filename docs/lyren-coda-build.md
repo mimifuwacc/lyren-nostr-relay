@@ -70,6 +70,13 @@ probe without that import builds; the one with it fails with the same Coda
 diagnostic. This shows that the handler call body is not required to reproduce
 the failure when the event-ingest module is part of the imported graph.
 
+For the pinned relay source, byte offset `2446` lands in the match arm at
+`src/relay/event_ingest.lyr:56`, which dispatches a valid event to
+`handle_valid_event`. Coda's `unsupported` path reports a source position, so
+this narrows the diagnostic to that arm for this revision. It does not prove
+that the call itself, the match, or any specific effect is the unsupported
+feature; the diagnostic is still not a stable feature identifier.
+
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
 under a handler around a scope stay on the handler's worker. That concurrency
