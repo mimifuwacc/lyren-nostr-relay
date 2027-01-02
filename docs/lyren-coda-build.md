@@ -17,7 +17,13 @@ On 2027-01-02, the exact archive for Lyren `main` at
 `b48f42535409570f0ea31bd65bb6693eb640331b62f610a932bcad909ebbd78a` was also
 tested without changing the project lock. Both call probes pass `lyr check`,
 and the direct-call probe still fails with `unsupported expression@2446`. The
-effectful no-op pair below has the same result on that archive.
+effectful no-op pair below has the same result on that archive. A later
+transient override to Lyren `main` at
+`da2cf44b78b59cd7a022243267409122ee7015c9464ecc386a008c2e2f08a2a6` also
+leaves the minimal provider-graph control pair unchanged: the control builds
+through Coda, and the failing probe reports `unsupported expression@1518`.
+The full relay still fails, now at `unsupported expression@2397`. The
+workspace's `flake.lock` was not changed by this check.
 
 ## Minimal reproduction
 
