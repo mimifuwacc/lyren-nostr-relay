@@ -75,9 +75,11 @@ and `storage.event_lines_for_initial`, then runs the same effectful no-op.
 It passes `lyr check` and fails Coda with `unsupported expression@1518`.
 Protocol plus filters alone and protocol plus storage alone build; combining
 the three imported modules reproduces the failure. In the pinned source,
-offset `1518` lines up with `checked_event` parsing JSON in
-`src/nostr/protocol.lyr:54`; the diagnostic is still an internal offset, not a
-stable feature identifier.
+offset `1518` numerically lines up with the JSON parse in
+`src/nostr/protocol.lyr:54`. Rewriting that statement as a direct call in a
+scratch copy leaves the same diagnostic, so this location is only a lead, not
+proof of the rejected construct. The diagnostic remains an internal offset,
+not a stable feature identifier.
 
 In an independent scratch package, replacing the whole `handle_event_line`
 body with `ok ()` while keeping its imports still fails. Removing all
