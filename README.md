@@ -48,13 +48,15 @@ Malformed JSONL records are skipped when the log is read.
 
 These host replays exercise a short masked frame arriving in separate reads, a valid
 64-bit length header reaching its payload read, an oversized 64-bit length returning
-Close status 1009, and an 18-byte masked payload spanning four-byte unmask batches plus a tail. Run them with:
+Close status 1009, an 18-byte masked payload spanning four-byte unmask batches plus a
+tail, and a WebSocket frame split between the HTTP Upgrade read and later TCP reads.
 
 ```sh
 lyr exec --dialect full --host tests/replays/websocket_short_frame.run tests/replays/websocket_short_frame.lyr
 lyr exec --dialect full --host tests/replays/websocket_64bit_header.run tests/replays/websocket_64bit_header.lyr
 lyr exec --dialect full --host tests/replays/websocket_oversized_64bit_header.run tests/replays/websocket_oversized_64bit_header.lyr
 lyr exec --dialect full --host tests/replays/websocket_mask_batches.run tests/replays/websocket_mask_batches.lyr
+lyr exec --dialect full --host tests/replays/websocket_buffered_upgrade.run tests/replays/websocket_buffered_upgrade.lyr
 ```
 
 ## Protocol support
