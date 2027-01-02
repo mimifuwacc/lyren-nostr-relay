@@ -1,5 +1,5 @@
 // JSONL parsing and replacement behavior for stored events.
-let env.package.src.nostr.storage.(event_is_duplicate, events_from_jsonl, latest_events, sort_events, stored_event)
+let env.package.src.nostr.storage.(event_is_duplicate, event_is_ephemeral, event_is_replaceable, events_from_jsonl, latest_events, sort_events, stored_event)
 let env.core.(bool.(bool, decide_bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), num.(u32), text.(str, string))
 let env.std.(list, list.(list, cons, nil), testing.(expect, it, suite))
 
@@ -21,6 +21,22 @@ let main :=
       expect "${count (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"one\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":0,\"created_at\":1}\n{\"id\":\"two\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":0,\"created_at\":2}"))))}" "1"
     with it "keeps the lexicographically lowest id for equal timestamps"
       expect "${keeps_lowest_id (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":0,\"created_at\":2}\n{\"id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":0,\"created_at\":2}"))))}" "true"
+    with it "classifies the inclusive ephemeral kind range"
+      expect "${event_is_ephemeral 19999}" "false"
+      expect "${event_is_ephemeral 20000}" "true"
+      expect "${event_is_ephemeral 29999}" "true"
+      expect "${event_is_ephemeral 30000}" "false"
+    with it "classifies replaceable kind range boundaries"
+      expect "${event_is_replaceable 0}" "true"
+      expect "${event_is_replaceable 3}" "true"
+      expect "${event_is_replaceable 9999}" "false"
+      expect "${event_is_replaceable 10000}" "true"
+      expect "${event_is_replaceable 19999}" "true"
+      expect "${event_is_replaceable 20000}" "false"
+      expect "${event_is_replaceable 29999}" "false"
+      expect "${event_is_replaceable 30000}" "true"
+      expect "${event_is_replaceable 39999}" "true"
+      expect "${event_is_replaceable 40000}" "false"
 
 let empty : ref (list a) -> bool :=
   | nil -> true

@@ -62,7 +62,7 @@ input	./src/crypto/sha256.lyr	8766	2804632972.2964762998
 input	./src/crypto/schnorr.lyr	9425	2001098228.3891032046
 input	./src/crypto/crypto.lyr	767	3260245359.2464326659
 input	./src/nostr/protocol.lyr	12620	3079160151.1997786405
-input	./src/nostr/storage.lyr	9897	2765361047.946882697
+input	./src/nostr/storage.lyr	10002	3364696682.2917813824
 input	./src/nostr/filters.lyr	15159	2271791116.3063803972
 input	./src/relay/commands.lyr	1495	2096406484.2182367604
 input	./src/relay/bus.lyr	3327	3764968743.1410290843
@@ -71,10 +71,10 @@ input	./src/relay/websocket_frames.lyr	7086	1609439896.53257336
 input	./src/relay/websocket_output.lyr	4922	1995236943.182728697
 input	./src/relay/http_headers.lyr	5037	3429303077.4021691315
 input	./src/relay/info.lyr	365	768204116.1937675188
-input	./src/relay/relay.lyr	31069	1541681230.3191073236
+input	./src/relay/relay.lyr	31004	1920757858.3031320514
 input	./tests/crypto.lyr	7333	1567908930.981491372
 input	./tests/protocol.lyr	4275	3560553070.2093591104
-input	./tests/storage.lyr	3935	814551977.2879300969
+input	./tests/storage.lyr	4813	1439664697.2205037473
 input	./tests/filters.lyr	6430	3544739218.1943744762
 input	./tests/commands.lyr	2346	3933917927.3705896431
 input	./tests/websocket_payload.lyr	5088	3116210353.2272663855

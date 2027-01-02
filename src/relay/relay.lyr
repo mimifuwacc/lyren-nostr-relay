@@ -1,6 +1,6 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
 let env.package.src.nostr.protocol.(event_id, event_is_valid, event_kind, websocket_accept_digest, websocket_key_is_valid)
-let env.package.src.nostr.storage.(event_is_duplicate, event_is_retained, event_lines_for_initial)
+let env.package.src.nostr.storage.(event_is_duplicate, event_is_ephemeral, event_is_retained, event_lines_for_initial)
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run, unregister)
@@ -434,14 +434,11 @@ let send_ok_queued : ref line -> str -> bool -> str -> result () io_error / asyn
 let handle_valid_event :
   ref line -> line -> str -> str -> i64 ->
     result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
-  | peer publisher raw id kind -> match is_ephemeral_event kind with
+  | peer publisher raw id kind -> match event_is_ephemeral kind with
     | true -> match send_ok_queued peer id true "" with
       | err e -> err e
       | ok _ -> publish (ref publisher) raw
     | false -> persist_unseen_event peer publisher raw id
-
-let is_ephemeral_event : i64 -> bool :=
-  | kind -> 20000 ≤ kind ∧ kind < 30000
 
 let persist_unseen_event :
   ref line -> line -> str -> str ->

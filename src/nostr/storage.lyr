@@ -171,6 +171,14 @@ let {pub} event_is_duplicate : ref string -> str -> bool / alloc, diverge, fail 
       | _ -> false
   )
 
+let {pub} event_is_ephemeral : i64 -> bool :=
+  | kind -> 20000 ≤ kind ∧ kind < 30000
+
+let {pub} event_is_replaceable : i64 -> bool :=
+  | kind -> decide_bool (kind = 0) ∨ decide_bool (kind = 3)
+      ∨ (10000 ≤ kind ∧ kind < 20000)
+      ∨ (30000 ≤ kind ∧ kind < 40000)
+
 let stored_id_exists : str -> ref (list stored_event) -> bool :=
   | wanted (cons (event, later)) -> same_text wanted (string.view event.id)
       ∨ stored_id_exists wanted later
@@ -202,7 +210,7 @@ let retain_replaceable : list stored_event -> list stored_event -> list stored_e
   | nil retained -> list.reverse retained
   | (cons (event, rest)) retained -> match has_event_id (string.view event.id) retained with
     | true -> retain_replaceable rest retained
-    | false -> match replaceable_kind event.kind with
+    | false -> match event_is_replaceable event.kind with
       | false -> retain_replaceable rest (cons (event, retained))
       | true -> match has_replaceable_key event.kind (string.view event.pubkey) (string.view event.d) retained with
         | true -> retain_replaceable rest retained
@@ -211,11 +219,6 @@ let retain_replaceable : list stored_event -> list stored_event -> list stored_e
 let has_event_id : str -> ref (list stored_event) -> bool :=
   | _ nil -> false
   | id (cons (prior, rest)) -> same_text id (string.view prior.id) ∨ has_event_id id rest
-
-let replaceable_kind : i64 -> bool :=
-  | kind -> decide_bool (kind = 0) ∨ decide_bool (kind = 3)
-      ∨ (10000 ≤ kind ∧ kind < 20000)
-      ∨ (30000 ≤ kind ∧ kind < 40000)
 
 let has_replaceable_key : i64 -> str -> str -> ref (list stored_event) -> bool :=
   | kind _ _ nil -> false
