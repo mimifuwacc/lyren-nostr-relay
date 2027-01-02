@@ -1,0 +1,17 @@
+// Exercise an effectful local call with an unused protocol import and its
+// filter and storage dependencies.
+let env.package.src.nostr.protocol.(event_id)
+let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
+let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.core.(effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), mem.(alloc, ref), result.(err, ok, result), task.(async), text.(str))
+let env.std.(channel.(line, pair), encoding.json.(problem), host.(io_error), net.tcp, fs.(append_text, read_to_string))
+
+let no_op :
+  ref line -> line -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | outgoing publisher raw -> ok ()
+
+let main : () -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | () -> match pair () with
+    | err cause -> err cause
+    | ok (publisher, outgoing) -> no_op (ref outgoing) publisher "{}"

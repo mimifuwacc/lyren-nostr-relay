@@ -40,9 +40,10 @@ lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protoc
 lyr check probes/coda_call_event_ingest.lyr probes/coda_scope_calls_event_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_call_event_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_calls_event_ingest.lyr
-lyr check probes/coda_effectful_noop_without_ingest.lyr probes/coda_effectful_noop_with_ingest.lyr
+lyr check probes/coda_effectful_noop_without_ingest.lyr probes/coda_effectful_noop_with_ingest.lyr probes/coda_effectful_noop_with_protocol.lyr
 lyr build --target x64_linux --dialect full probes/coda_effectful_noop_without_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_effectful_noop_with_ingest.lyr
+lyr build --target x64_linux --dialect full probes/coda_effectful_noop_with_protocol.lyr
 ```
 
 On the pinned Lyren commit, all twelve dependency-only controls above build,
@@ -63,24 +64,26 @@ not establish that the handler body itself contains the unsupported construct.
 The diagnostic offset is an internal compiler location and should not be
 treated as a stable source line.
 
-The two effectful no-op probes differ by one import: the failing probe also
-imports `event_ingest.handle_event_line`, without calling it. Both pass
-`lyr check` (with N45 warnings for the deliberately unused effect row). The
-probe without that import builds; the one with it fails with the same Coda
-diagnostic. This shows that the handler call body is not required to reproduce
-the failure when the event-ingest module is part of the imported graph.
+The effectful no-op probes pass `lyr check` (with N45 warnings for the
+deliberately unused effect row). The probe without the event-ingest import
+builds. Adding `event_ingest.handle_event_line` without calling it fails, so
+the failure is present while compiling the imported graph, before any handler
+call runs.
 
-The offset does not safely map to a source byte or a particular expression.
-In an independent scratch package, the event-ingest module was reduced to its
-imports and the public `handle_event_line` signature, with a body of `ok ()`.
-The effectful signature still makes the no-op probe fail. Changing only that
-export to the pure type `ref line -> line -> str -> ()` makes it build. The
-failure is therefore tied to the effectful export type or its interaction with
-the imported dependency graph, rather than the handler implementation body.
-The reduced module is 1,119 bytes, yet the diagnostic remains
-`unsupported expression@2446`; that number is not a byte offset into this
-source file. Replacing the tuple match with nested matches also does not
-change the failure. The exact unsupported Coda form remains unidentified.
+The tighter failing probe imports `protocol.event_id`, the filter functions,
+and `storage.event_lines_for_initial`, then runs the same effectful no-op.
+It passes `lyr check` and fails Coda with `unsupported expression@1518`.
+Protocol plus filters alone and protocol plus storage alone build; combining
+the three imported modules reproduces the failure. In the pinned source,
+offset `1518` lines up with `checked_event` parsing JSON in
+`src/nostr/protocol.lyr:54`; the diagnostic is still an internal offset, not a
+stable feature identifier.
+
+In an independent scratch package, replacing the whole `handle_event_line`
+body with `ok ()` while keeping its imports still fails. Removing all
+package-module imports from that scratch version makes it build. This points
+to an interaction in the imported module graph, rather than the relay handler
+body, but does not yet identify the exact Coda lowering rule.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
