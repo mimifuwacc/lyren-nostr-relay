@@ -76,6 +76,9 @@ For the pinned relay source, byte offset `2446` lands in the match arm at
 this narrows the diagnostic to that arm for this revision. It does not prove
 that the call itself, the match, or any specific effect is the unsupported
 feature; the diagnostic is still not a stable feature identifier.
+Replacing the tuple match in that arm with nested matches on `event_id` and
+`event_kind` leaves the same diagnostic at the same offset. Tuple construction
+or the tuple pattern alone is therefore not a sufficient explanation.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
