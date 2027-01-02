@@ -102,10 +102,12 @@ units pass `lyr check`, but the project-wide `lyr check` currently stops at the
 standard filesystem library's 65,520-node syntax-tree limit. The native Apple
 Silicon Coda target does not support network sockets yet, so its
 `unsupported effects` result is an expected target limitation. A minimal TCP
-listener builds for x64 Linux, but this relay still fails there with
-`unsupported expression@108869`; the unsupported expression has not yet been
-isolated. The full runtime behavior has not yet been verified against a
-generated relay binary.
+listener builds for x64 Linux. The relay fails there with
+`unsupported expression@108852`; a minimal package probe reproduces the failure
+when it imports the WebSocket session module. Coda's coverage notes list tasks
+that perform host requests on worker threads as unfinished, which may be
+related, but the exact rejected expression is not confirmed. The full runtime
+behavior has not yet been verified against a generated relay binary.
 
 ## Cryptographic assurance
 
