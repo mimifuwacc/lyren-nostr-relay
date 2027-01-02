@@ -23,6 +23,19 @@ let {pub} websocket_close_payload_is_valid : bytes -> bool :=
         | err _ -> false
   )
 
+// Classify a decoded invalid close payload using the RFC 6455 close status.
+// Invalid status codes and malformed payload lengths are protocol errors (1002).
+let {pub} websocket_close_error_status : bytes -> u32 :=
+  | payload when slice.len payload ≥ 2 -> (
+    let status := u32 payload[0] * 256 + u32 payload[1];
+    match valid_websocket_close_status status with
+      | false -> 1002
+      | true -> match str.from_utf8 (drop 2 payload) with
+        | ok _ -> 1002
+        | err _ -> 1007
+  )
+  | _ -> 1002
+
 // Decode the text-channel form of a close payload and validate its code and reason.
 let {pub} decode_close_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
   | encoded output -> match decode_control_payload encoded output with

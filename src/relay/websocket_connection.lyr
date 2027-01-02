@@ -3,7 +3,7 @@ let env.package.src.relay.commands.(command_name, event_body)
 let env.package.src.relay.bus.(unregister)
 let env.package.src.relay.event_ingest.(handle_event_line)
 let env.package.src.relay.subscriptions.(broadcast_live_event, handle_writer_command, subscription)
-let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_control_payload, websocket_close_error_status, websocket_close_payload_is_valid)
 let env.package.src.relay.websocket_frames.(append_initial_websocket_bytes, read_websocket_frame, websocket_message)
 let env.package.src.relay.websocket_output.(send_control, send_text)
 
@@ -192,17 +192,29 @@ let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) 
           | some ("", payload) -> (
             let control_room := arena 256;
             let control := mut (vec.empty_in control_room ());
-            match decode_close_payload payload control with
+            match decode_control_payload payload control with
               | false -> (
+                let _ := vec.truncate 0 control;
                 match decode_control_payload "03ea" control with
                   | false -> ok false
                   | true -> match send_control peer 136 (vec.view control) with
                     | err cause -> err cause
                     | ok _ -> ok false
               )
-              | true -> match send_control peer 136 (vec.view control) with
-                | err cause -> err cause
-                | ok _ -> ok false
+              | true -> match websocket_close_payload_is_valid (vec.view control) with
+                | true -> match send_control peer 136 (vec.view control) with
+                  | err cause -> err cause
+                  | ok _ -> ok false
+                | false -> (
+                  let error_status := websocket_close_error_status (vec.view control);
+                  let _ := vec.truncate 0 control;
+                  let error_payload := match error_status with | 1007 -> "03ef" | _ -> "03ea";
+                  match decode_control_payload error_payload control with
+                    | false -> ok false
+                    | true -> match send_control peer 136 (vec.view control) with
+                      | err cause -> err cause
+                      | ok _ -> ok false
+                )
           )
           | _ -> match cut "C" message with
             | some ("", command) -> match handle_writer_command peer subscriptions command with

@@ -1,5 +1,5 @@
 // WebSocket control payloads must preserve arbitrary octets through text channels.
-let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload, encode_control_payload, websocket_close_payload_is_valid)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload, encode_control_payload, websocket_close_error_status, websocket_close_payload_is_valid)
 let env.core.(array.(vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut), num.(u8, u32), option.(none, option, some), result.(err, ok), text.(str, string))
 let env.std.(testing.(expect, it, suite), vec, vec.(at, push, view))
 
@@ -19,6 +19,12 @@ let main :=
       expect "${close_payload_result 2}" "true"
     with it "rejects invalid UTF-8 close reasons"
       expect "${close_payload_result 3}" "true"
+    with it "uses 1007 for a valid close status with an invalid UTF-8 reason"
+      expect "${close_error_status_result 3}" "true"
+    with it "uses 1002 for an invalid close status"
+      expect "${close_error_status_result 2}" "true"
+    with it "uses 1002 for a malformed close payload length"
+      expect "${close_error_status_result 4}" "true"
     with it "rejects invalid close payloads before they can be echoed"
       expect "${encoded_close_payload_result ()}" "true"
     with it "rejects odd-length hexadecimal"
@@ -96,6 +102,20 @@ let close_payload_result : u32 -> bool / alloc, fail oom, fail bounds :=
       | _ -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 232) payload; let _ := vec.push (u8 255) payload; ());
     let valid := websocket_close_payload_is_valid (vec.view payload);
     decide_bool (valid = (which < 2))
+  )
+
+let close_error_status_result : u32 -> bool / alloc, fail oom, fail bounds :=
+  | which -> (
+    let room := arena 16;
+    let payload := mut (vec.empty_in room ());
+    let _ := match which with
+      | 2 -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 237) payload; ())
+      | 3 -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 232) payload; let _ := vec.push (u8 255) payload; ())
+      | 4 -> (let _ := vec.push (u8 3) payload; ())
+      | _ -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 232) payload; ());
+    let status := websocket_close_error_status (vec.view payload);
+    let expected := match which with | 3 -> 1007 | _ -> 1002;
+    decide_bool (status = expected)
   )
 
 let encoded_close_payload_result : () -> bool / alloc, state, fail oom, fail bounds, diverge :=
