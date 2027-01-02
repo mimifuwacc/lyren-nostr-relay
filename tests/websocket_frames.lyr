@@ -1,5 +1,7 @@
 // WebSocket frame lengths include headers, while the NIP-11 limit covers payload bytes.
-let env.package.src.relay.websocket_frames.(websocket_frame_payload_is_valid)
+let env.package.src.relay.websocket_frames.(append_initial_websocket_bytes, websocket_frame_payload_is_valid)
+let env.core.(array.(slice, vec), bool.(bool, false, true), effect.(diverge, fail, state), failure.(oom), mem.(alloc, arena, mut), num.(u8, u32), text.(bytes))
+let env.std.(vec, vec.(view))
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -8,3 +10,15 @@ let main :=
       expect "${websocket_frame_payload_is_valid 131072}" "true"
     with it "rejects a payload one byte over the advertised limit"
       expect "${websocket_frame_payload_is_valid 131073}" "false"
+    with it "copies binary bytes buffered after the HTTP handshake"
+      expect "${buffered_frame_is_exact ()}" "true"
+
+let buffered_frame_is_exact : () -> bool / alloc, state, fail oom, diverge :=
+  | () -> (
+    let room := arena 16;
+    let frame := mut (vec.empty_in room ());
+    let _ := append_initial_websocket_bytes (bytes "\x81\x01\xff") frame 0;
+    match view frame with
+      | payload when slice.len payload = 3 ∧ payload[0] = 0x81 ∧ payload[1] = 1 ∧ payload[2] = 0xff -> true
+      | _ -> false
+  )

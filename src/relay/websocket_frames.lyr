@@ -1,7 +1,7 @@
 // WebSocket frame reading, masking, and control-payload decoding.
 let env.package.src.relay.websocket_payload.(encode_control_payload)
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   arith.(mod),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
@@ -27,6 +27,13 @@ let {pub} websocket_message := (opcode : u8, fin : bool, payload : string)
 
 let {pub} websocket_frame_payload_is_valid : u32 -> bool :=
   | length -> decide_bool (length ≤ 131072)
+
+let {pub} append_initial_websocket_bytes : bytes -> mut (vec u8) -> u32 -> () / alloc, state, fail oom, diverge :=
+  | pending frame at when at < slice.len pending -> (
+    let _ := vec.push pending[at] frame;
+    append_initial_websocket_bytes pending frame (at + 1)
+  )
+  | _ _ _ -> ()
 
 let {pub} read_websocket_frame : ref tcp.stream -> mut (vec u8) ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=

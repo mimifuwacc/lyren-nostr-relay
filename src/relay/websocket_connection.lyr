@@ -4,7 +4,7 @@ let env.package.src.relay.bus.(unregister)
 let env.package.src.relay.event_ingest.(handle_event_line)
 let env.package.src.relay.subscriptions.(broadcast_live_event, handle_writer_command, subscription)
 let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload)
-let env.package.src.relay.websocket_frames.(read_websocket_frame, websocket_message)
+let env.package.src.relay.websocket_frames.(append_initial_websocket_bytes, read_websocket_frame, websocket_message)
 let env.package.src.relay.websocket_output.(send_control, send_text)
 
 let env.core.(
@@ -33,14 +33,15 @@ let {pub} websocket_action := (continue_reading : bool, graceful_close : bool)
 
 let writer_input := (peer : ref tcp.stream, receiver : line)
 
-let {pub} websocket_session_ready : line -> ref tcp.stream -> line -> line ->
+let {pub} websocket_session_ready : line -> ref tcp.stream -> line -> line -> bytes ->
     result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer outgoing receiver -> with scope 1
+  | publisher peer outgoing receiver pending -> with scope 1
     let input := writer_input (peer := peer, receiver := receiver)
     let writer := spawn (future (websocket_writer_start input))
     let room := arena 1048576
     let frame := mut (vec.empty_in room ())
     let fragments := mut (vec.empty_in room ())
+    let _ := append_initial_websocket_bytes pending frame 0
     let incoming := websocket_reader publisher peer outgoing frame 0 fragments
     let _ := close outgoing
     let _ := unregister (ref publisher) outgoing

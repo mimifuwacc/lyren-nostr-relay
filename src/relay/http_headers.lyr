@@ -9,6 +9,11 @@ let {pub} request_header_read_size : u32 -> u32 :=
     | _ -> 4096
   | _ -> 0
 
+let {pub} request_header_length : bytes -> option u32 :=
+  | request -> match first (str.bytes "\r\n\r\n") request with
+    | found at -> some (at + 4)
+    | _ -> none
+
 let {pub} header_value : str -> str -> option string / alloc, fail oom, diverge :=
   | request wanted -> find_header request wanted 0 (str.len request)
 

@@ -2,7 +2,7 @@
 let env.package.src.nostr.protocol.(websocket_accept_digest, websocket_key_is_valid)
 let env.package.src.relay.bus.(register, run, unregister)
 let env.package.src.relay.websocket_connection.(websocket_session_ready)
-let env.package.src.relay.http_headers.(ascii_lower_equal, header_accepts_media_type, header_has_token, header_value, request_header_read_size, request_line_is_http11)
+let env.package.src.relay.http_headers.(ascii_lower_equal, header_accepts_media_type, header_has_token, header_value, request_header_length, request_header_read_size, request_line_is_http11)
 let env.package.src.relay.info.(relay_information)
 let env.package.src.relay.websocket_output.(finish_response, respond)
 
@@ -92,14 +92,18 @@ let answer :
       | 2 -> finish_response
         peer
         "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-      | _ -> match str.from_utf8 (view request) with
-        | err _   ->
-          finish_response
-            peer
-            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-        | ok text -> match route publisher peer text with
-          | err _ -> 0
-          | ok _  -> 0
+      | _ -> match request_header_length (view request) with
+        | none -> finish_response
+          peer
+          "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        | some header_length -> match str.from_utf8 (take header_length (view request)) with
+          | err _   ->
+            finish_response
+              peer
+              "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+          | ok text -> match route publisher peer text (drop header_length (view request)) with
+            | err _ -> 0
+            | ok _  -> 0
     )
 
 let read_headers :
@@ -114,10 +118,10 @@ let read_headers :
         | ok _  -> read_headers peer data
 
 let route :
-  line -> ref tcp.stream -> str ->
+  line -> ref tcp.stream -> str -> bytes ->
     result (
     ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer request -> match first (str.bytes "OPTIONS ") (str.bytes request) with
+  | publisher peer request pending -> match first (str.bytes "OPTIONS ") (str.bytes request) with
     | found 0 ->
       respond peer (
         string.view
@@ -125,7 +129,7 @@ let route :
       )
     | _ -> match header_value request "upgrade" with
       | some _ -> match valid_websocket_request request with
-        | true -> upgrade publisher peer request
+        | true -> upgrade publisher peer request pending
         | false -> respond peer (
           string.view "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         )
@@ -164,10 +168,10 @@ let valid_websocket_request : str -> bool / alloc, state, fail bounds, fail oom,
     | _ -> false
 
 let upgrade :
-  line -> ref tcp.stream -> str ->
+  line -> ref tcp.stream -> str -> bytes ->
     result (
     ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer request -> match header_value request "sec-websocket-key" with
+  | publisher peer request pending -> match header_value request "sec-websocket-key" with
     | some key ->
         (
         let accept := websocket_accept_digest (string.view "${string.view key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
@@ -188,7 +192,7 @@ let upgrade :
                 let _ := unregister (ref publisher) updates;
                 err e
               )
-              | ok _ -> websocket_session_ready publisher peer updates receiver
+              | ok _ -> websocket_session_ready publisher peer updates receiver pending
         )
     | _ ->
       respond peer (

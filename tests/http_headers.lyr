@@ -1,5 +1,7 @@
 // Header reads stay within the relay's fixed 8 KiB request limit.
-let env.package.src.relay.http_headers.(header_accepts_media_type, request_header_read_size)
+let env.package.src.relay.http_headers.(header_accepts_media_type, request_header_length, request_header_read_size)
+let env.core.(array.(slice), bool.(bool, false, true), option.(none, some), text.(bytes))
+let env.std.slice.(drop)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -12,6 +14,12 @@ let main :=
       expect "${request_header_read_size 8191}" "1"
     with it "stops reads at the header limit"
       expect "${request_header_read_size 8192}" "0"
+    with it "keeps binary bytes received after the HTTP header boundary"
+      expect "${buffered_frame_is_preserved ()}" "true"
+    with it "reports the exact end of the HTTP header terminator"
+      expect "${header_terminator_is_exact ()}" "true"
+    with it "does not find a boundary when the terminator is absent"
+      expect "${missing_header_boundary ()}" "true"
     with it "matches an exact media type in an Accept list"
       expect "${header_accepts_media_type "text/plain, application/nostr+json" "application/nostr+json"}" "true"
     with it "matches a media type with parameters"
@@ -28,3 +36,23 @@ let main :=
       expect "${header_accepts_media_type "application/nostr+json;q=0, application/nostr+json;q=0.5" "application/nostr+json"}" "true"
     with it "recognizes a zero decimal quality"
       expect "${header_accepts_media_type "application/nostr+json;q=0.000" "application/nostr+json"}" "false"
+
+let buffered_frame_is_preserved : () -> bool :=
+  | () -> (
+    let request := bytes "GET / HTTP/1.1\r\nHost: relay\r\n\r\n\x81\x01\xff";
+    match request_header_length request with
+      | some header_length -> match drop header_length request with
+        | pending when slice.len pending = 3 ∧ pending[0] = 0x81 ∧ pending[1] = 1 ∧ pending[2] = 0xff -> true
+        | _ -> false
+      | none -> false
+  )
+
+let missing_header_boundary : () -> bool :=
+  | () -> match request_header_length (bytes "GET / HTTP/1.1\r\n") with
+    | none -> true
+    | _ -> false
+
+let header_terminator_is_exact : () -> bool :=
+  | () -> match request_header_length (bytes "GET / HTTP/1.1\r\n\r\n") with
+    | some 18 -> true
+    | _ -> false

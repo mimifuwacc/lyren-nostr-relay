@@ -98,7 +98,11 @@ serializes command replies, control frames, and live events. Fragmented text
 messages are assembled before UTF-8 validation, and Ping frames may be handled
 between fragments. Non-IPv4 listener configuration remains incomplete.
 
-All nine declared suites pass (112 cases). Individual relay and WebSocket source
+The HTTP reader splits the request at the first `\r\n\r\n` boundary. Bytes it
+read beyond that boundary are retained as the start of the WebSocket frame
+stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
+
+All nine declared suites pass (115 cases). Individual relay and WebSocket source
 units pass `lyr check`, but the project-wide `lyr check` currently stops at the
 standard filesystem library's 65,520-node syntax-tree limit. The native Apple
 Silicon Coda target does not support network sockets yet, so its
