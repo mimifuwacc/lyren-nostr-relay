@@ -1,6 +1,6 @@
 // WebSocket session lifecycle, frame dispatch, and serialized socket writer.
 let env.package.src.relay.commands.(command_name, event_body)
-let env.package.src.relay.bus.(register, unregister)
+let env.package.src.relay.bus.(unregister)
 let env.package.src.relay.event_ingest.(handle_event_line)
 let env.package.src.relay.subscriptions.(broadcast_live_event, handle_writer_command, subscription)
 let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload)
@@ -33,21 +33,7 @@ let {pub} websocket_action := (continue_reading : bool, graceful_close : bool)
 
 let writer_input := (peer : ref tcp.stream, receiver : line)
 
-let {pub} websocket_session :
-  line -> ref tcp.stream ->
-    result (
-    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer -> match pair () with
-    | err cause -> err cause
-    | ok (updates, receiver) -> match register (ref publisher) updates with
-      | err cause -> (
-        let _ := close updates;
-        let _ := close receiver;
-        err cause
-      )
-      | ok _ -> websocket_session_ready publisher peer updates receiver
-
-let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
+let {pub} websocket_session_ready : line -> ref tcp.stream -> line -> line ->
     result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing receiver -> with scope 1
     let input := writer_input (peer := peer, receiver := receiver)
