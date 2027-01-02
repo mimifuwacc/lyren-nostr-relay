@@ -91,7 +91,7 @@ let push_zeros : u32 -> mut (vec u8) -> () / alloc, state, fail oom, fail bounds
     push_zeros (count - 1) output
   )
 
-let close_payload_result : u32 -> bool / alloc, fail oom, fail bounds :=
+let close_payload_result : u32 -> bool / alloc :=
   | which -> (
     let room := arena 16;
     let payload := mut (vec.empty_in room ());
@@ -104,7 +104,7 @@ let close_payload_result : u32 -> bool / alloc, fail oom, fail bounds :=
     decide_bool (valid = (which < 2))
   )
 
-let close_error_status_result : u32 -> bool / alloc, fail oom, fail bounds :=
+let close_error_status_result : u32 -> bool / alloc :=
   | which -> (
     let room := arena 16;
     let payload := mut (vec.empty_in room ());
