@@ -73,11 +73,18 @@ relay still fails against that snapshot, so this related concurrency behavior
 does not establish the cause of the unsupported expression. No issue has been
 filed from this relay workspace.
 Inlining the event-ingest definitions into the same source unit as the scoped
-constant also fails with `unsupported expression`, so changing only the module
-boundary does not avoid the failure. Scoped probes that import protocol, storage,
-filters, commands, bus, WebSocket output, subscriptions, deletion, or the event
-log individually all build; the failure appears when the event-ingest module's
-combined dependency graph is present.
+constant also fails with `unsupported expression`. A separate scope-runner
+module with a pure callback did build when its caller imported the event-ingest
+graph, but that callback only returned `7`; it did not call event ingestion. A
+session callback that itself calls `spawn` cannot simply be passed through such
+a runner: Lyren rejects it with `next_split: a function spawns for its caller`,
+so the `spawn` site must remain lexically under its scope. A second runner that
+kept `spawn` in the scoped module but accepted reader/writer callbacks produced
+N31 at the reader result and did not make the full relay build. These probes do
+not establish a working module-boundary fix. Scoped probes that import protocol,
+storage, filters, commands, bus, WebSocket output, subscriptions, deletion, or
+the event log individually all build; the failing combination still includes
+the event-ingest dependency graph and a scope.
 
 The full relay has the same failure:
 
