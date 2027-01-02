@@ -52,12 +52,14 @@ let signed_event_is_valid : str -> bool / alloc, state, fail oom, fail bounds, f
 
 let unicode_signed_event_is_valid : () -> bool / alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | () -> (
+    // Fixed BIP-340 key-3 vector covering UTF-8 text without JSON escapes.
     let raw := "{\"id\":\"04ad646afe5b0f3504b2b8b041e34337a335fef0f9660ad68cf33538066106ef\",\"pubkey\":\"f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9\",\"created_at\":1700000000,\"kind\":1,\"tags\":[],\"content\":\"Lyren Unicode: λ ☃ /\",\"sig\":\"5c5d5aaec27d281055718e7be3087884695f80ac6eb63316107e12a9e3576caa665db39c38b5fa5b8f3b7794da88c7b7b36d53af2b5683e9692d179ed98adc5f\"}";
     event_is_valid (arena 65536) raw
   )
 
 let escaped_content_event_is_valid : () -> bool / alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | () -> (
+    // Fixed BIP-340 key-3 vector covering NIP-01 content escaping and UTF-8.
     let raw := "{\"id\":\"d0550b5b894ab0ebbf7dc065c27c37f53e751b3d082a145b72e784dd15328000\",\"pubkey\":\"f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9\",\"created_at\":1700000001,\"kind\":1,\"tags\":[],\"content\":\"line1\\nline2 \\\"quoted\\\" \\\\ path\\ttab\\b\\f\\r λ ☃\",\"sig\":\"553a4a934efd9855d57bcfff02b54c2d2e64d9ce3a47a0c1044916ec6cdd06e58774b3fee1fade85e41ba621cab30096e2a98c538bfc84f178a263bcfd76dfbb\"}";
     event_is_valid (arena 65536) raw
   )
