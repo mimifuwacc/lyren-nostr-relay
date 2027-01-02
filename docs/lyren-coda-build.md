@@ -32,15 +32,18 @@ module, the scoped subscriptions probe now builds, as do the plain scoped
 control, the same record type defined locally, and the import-only control.
 This removes one previously failing dependency combination.
 
-The current failing controls are the scope plus event-ingest graph, the scope
-plus `handle_event_line`, and the scope plus the broad bus graph. Each fails
-with `unsupported expression`. The event-ingest graph without a scope, the
-scope plus subscriptions, the scope without subscriptions, and the bus graph
-without protocol build. A scoped worker calling `tcp.write` and one calling
-`fs.read_to_string` build on their own. These results show an interaction
-between some imported effectful graphs and scoped async code, but do not
-identify the exact unsupported source expression or establish a connection to
-Lyren issue #9277.
+The smallest current failing control is
+`probes/coda_scope_event_ingest_only.lyr`: it imports
+`event_ingest.handle_event_line`, then its scoped function returns the constant
+`7` without calling that import. Coda reports `unsupported expression`. The
+matching `probes/coda_event_ingest_only.lyr` imports the same function without
+a scope and builds. The scope plus the full event-ingest graph and the scope
+plus the broad bus graph also fail. The scope plus subscriptions, the scope
+without subscriptions, and the bus graph without protocol build. A scoped
+worker calling `tcp.write` and one calling `fs.read_to_string` build on their
+own. This is a compact reproduction of an interaction between an imported
+effectful graph and scoped async code, but it does not identify the unsupported
+source expression or establish a connection to Lyren issue #9277.
 
 The full relay has the same failure:
 
