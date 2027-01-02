@@ -16,7 +16,8 @@ archive URL and lock hash restore reproducible toolchain setup.
 On 2027-01-02, the exact archive for Lyren `main` at
 `b48f42535409570f0ea31bd65bb6693eb640331b62f610a932bcad909ebbd78a` was also
 tested without changing the project lock. Both call probes pass `lyr check`,
-and the direct-call probe still fails with `unsupported expression@2446`.
+and the direct-call probe still fails with `unsupported expression@2446`. The
+effectful no-op pair below has the same result on that archive.
 
 ## Minimal reproduction
 
@@ -39,6 +40,9 @@ lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protoc
 lyr check probes/coda_call_event_ingest.lyr probes/coda_scope_calls_event_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_call_event_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_calls_event_ingest.lyr
+lyr check probes/coda_effectful_noop_without_ingest.lyr probes/coda_effectful_noop_with_ingest.lyr
+lyr build --target x64_linux --dialect full probes/coda_effectful_noop_without_ingest.lyr
+lyr build --target x64_linux --dialect full probes/coda_effectful_noop_with_ingest.lyr
 ```
 
 On the pinned Lyren commit, all twelve dependency-only controls above build,
@@ -58,6 +62,13 @@ This isolates the failure to a program containing the handler call, but does
 not establish that the handler body itself contains the unsupported construct.
 The diagnostic offset is an internal compiler location and should not be
 treated as a stable source line.
+
+The two effectful no-op probes differ by one import: the failing probe also
+imports `event_ingest.handle_event_line`, without calling it. Both pass
+`lyr check` (with N45 warnings for the deliberately unused effect row). The
+probe without that import builds; the one with it fails with the same Coda
+diagnostic. This shows that the handler call body is not required to reproduce
+the failure when the event-ingest module is part of the imported graph.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks

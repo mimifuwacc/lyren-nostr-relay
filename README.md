@@ -132,10 +132,12 @@ completes without warnings using the pinned Lyren snapshot. The native Apple
 Silicon Coda target reports `unsupported effects`. A minimal TCP listener builds
 for x64 Linux, but the full relay build there reports `unsupported expression`.
 The [Coda build probes](docs/lyren-coda-build.md) show that twelve dependency
-controls build, while two probes that call event ingestion fail with the same
-diagnostic, both with and without a scoped worker. The interpreter still stops
-at the standard library's 81,920-token parser limit. The full runtime behavior
-has not yet been verified against a generated relay binary.
+controls and an effectful no-op without the event-ingest import build. Adding
+that single import makes the no-op probe fail, and two direct handler-call
+probes fail with the same diagnostic both with and without a scoped worker.
+The interpreter still stops at the standard library's 81,920-token parser
+limit. The full runtime behavior has not yet been verified against a generated
+relay binary.
 
 ## Cryptographic assurance
 
