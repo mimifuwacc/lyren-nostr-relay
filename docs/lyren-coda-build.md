@@ -70,15 +70,15 @@ probe without that import builds; the one with it fails with the same Coda
 diagnostic. This shows that the handler call body is not required to reproduce
 the failure when the event-ingest module is part of the imported graph.
 
-For the pinned relay source, byte offset `2446` lands in the match arm at
-`src/relay/event_ingest.lyr:56`, which dispatches a valid event to
-`handle_valid_event`. Coda's `unsupported` path reports a source position, so
-this narrows the diagnostic to that arm for this revision. It does not prove
-that the call itself, the match, or any specific effect is the unsupported
-feature; the diagnostic is still not a stable feature identifier.
-Replacing the tuple match in that arm with nested matches on `event_id` and
-`event_kind` leaves the same diagnostic at the same offset. Tuple construction
-or the tuple pattern alone is therefore not a sufficient explanation.
+The offset does not safely map to a source byte or a particular expression.
+In an independent scratch copy, replacing the entire `handle_event_line` body
+with `ok ()` still leaves the no-op probe failing with `unsupported
+expression@2446`. Adding declarations before the corresponding location in
+that scratch module also leaves the offset unchanged. Replacing the tuple
+match with nested matches does not change the failure either. These results
+show that the diagnostic needs to be
+traced inside Coda or split by compilation unit; they do not identify the
+unsupported source construct.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
