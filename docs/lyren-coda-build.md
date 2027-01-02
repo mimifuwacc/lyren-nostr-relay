@@ -42,7 +42,11 @@ interaction between scope lowering and the combined relay dependencies. The
 specific source expression remains unknown. This may be related to the
 documented pending support for worker tasks that ask the host
 ([Lyren issue #9277](https://github.com/lyren-lang/lyren/issues/9277)), but the
-probes do not prove that connection.
+probes do not prove that connection. Current control probes show that a scoped
+worker calling `tcp.write` and a scoped worker calling `fs.read_to_string` each
+build on their own. A worker host request alone is therefore not sufficient to
+reproduce the relay failure; the interaction with the broader dependency graph
+remains part of the failure condition.
 
 The full relay has the same failure:
 
