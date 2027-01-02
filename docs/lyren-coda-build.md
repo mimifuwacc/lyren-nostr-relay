@@ -126,11 +126,17 @@ the three imports without calling `pair` build. In the full relay, `pair ()`
 appears at the startup path and in `upgrade`; the `@2446` offset does not
 distinguish which call is being lowered. The source expression is identified:
 `pair_peers ()` in the standard library's `pair` body
-(`std/next/channel.lyr`), reached by each relay `pair ()` call. What remains
-unidentified is why this provider graph reaches the lowering without
-`line_reserved` recorded. So this is a diagnosis of the Coda
-lowering/capability failure, not a claim that the relay `send` body is
-unsupported.
+(`std/next/channel.lyr`), reached by each relay `pair ()` call. The reason
+`line_reserved` is missing is also identified in the pinned compiler source:
+`clock_find` records that capability while scanning linked program operations
+in `links.lyr`, but `links_asked` is false for a non-root separate object. The
+channel provider is compiled as such an object in this failing graph, so its
+`pair_peers` operation does not get recorded before lowering. The
+`lower_line_pair` refusal is the resulting guard. If that guard is bypassed,
+`frame_scan.lyr` then rejects the object's nonzero fixed frame storage
+(`unsupported memory@0`). Thus the remaining issue is the compiler's lack of
+support for this operation's reserved storage in separate objects, not an
+unidentified Lyren expression and not the relay `send` body.
 
 As a diagnostic only, recording `line_reserved` unconditionally during
 `link_prepare` in the scratch compiler lets the channel unit get past this

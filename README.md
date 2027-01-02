@@ -133,11 +133,14 @@ listener builds for x64 Linux, but the full relay does not. Instrumented Coda
 probes identify the failing path: a minimal root-level `pair ()` call, with
 the protocol, filters, and storage providers imported, reaches the standard
 channel's `pair_peers` lowering and is rejected because the Coda frame lacks
-the `line_reserved` capability. The compiler's exact reason for omitting that
-capability in this provider graph is not yet known, and the full relay's
-`@2446` offset does not identify which of its two `pair ()` call sites is
-being lowered. Moving a pair wrapper into the root source still fails once
-the Nostr providers make that root a separate object.
+the `line_reserved` capability. In the pinned compiler, `clock_find` records
+that capability during linked program scanning; the channel provider is a
+non-root separate object, where that scan is skipped. If the missing
+capability check is bypassed, Coda then rejects the object's nonzero fixed
+frame storage. The full relay's `@2446` offset does not identify which of its
+two `pair ()` call sites is being lowered. Moving a pair wrapper into the
+root source still fails once the Nostr providers make that root a separate
+object.
 The native Apple Silicon Coda target reports `unsupported effects`, and the
 interpreter stops at the standard library's 81,920-token parser limit. The full
 runtime behavior has not yet been verified against a generated relay binary.
