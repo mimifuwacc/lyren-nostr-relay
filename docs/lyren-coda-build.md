@@ -116,10 +116,14 @@ not a meaningful expression identifier.
 
 As a diagnostic only, recording `line_reserved` unconditionally during
 `link_prepare` in the scratch compiler lets the channel unit get past this
-refusal. The same probe then reaches a later `unsupported memory@0` in its own
-unit. This confirms the channel refusal is one concrete blocker, while the
-full provider graph still has a separate Coda memory refusal. No project
-source or pinned compiler input was changed for these experiments.
+refusal and reach `fr_prescan_module` in `frame_scan.lyr`. That code rejects a
+separate object when its pre-scan finds nonzero frame places. `line_reserve`
+needs those places for the fixed table behind `pair_peers`, so the memory
+refusal is the underlying separate-object limitation; the `has_lines = false`
+expression refusal is the earlier guard for the same unsupported layout. The
+pair feature needs support for its reserved storage in separate objects, or a
+build path that keeps the channel provider in the final program unit. No
+project source or pinned compiler input was changed for these experiments.
 
 A scratch package was used to test source-level candidates. Replacing the
 protocol module with a minimal `event_id` stub removes the failure. In a
