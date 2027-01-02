@@ -4,7 +4,10 @@ A Nostr relay implemented in Lyren.
 
 ## Source layout
 
-- `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and filesystem-backed persistence.
+- `src/relay/relay.lyr` owns the listener and HTTP routing.
+- `src/relay/event_ingest.lyr` validates, acknowledges, persists, and publishes NIP-01 events.
+- `src/relay/subscriptions.lyr` manages per-connection REQ/CLOSE subscriptions and historical/live delivery.
+- `src/relay/websocket_connection.lyr` owns WebSocket session lifecycle, frame assembly, and the serialized writer.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
 - `src/relay/http_headers.lyr` reads HTTP headers without case-sensitive field-name assumptions.
 - `src/relay/info.lyr` defines the NIP-11 relay information document.
@@ -96,8 +99,8 @@ between fragments. Non-IPv4 listener configuration remains incomplete.
 
 All nine declared suites pass (103 cases). Individual relay and WebSocket source
 units pass `lyr check`, but the project-wide `lyr check` currently stops at the
-standard JSON library's 81,920-token parser limit. The current Lyren Coda backend
-does not generate the full relay binary: the native Apple Silicon target reports
+standard filesystem library's 65,520-node syntax-tree limit. The current Lyren
+Coda backend does not generate the full relay binary: the native Apple Silicon target reports
 `unsupported effects`, and the x64 Linux target reports `unsupported expression`.
 The full runtime behavior has not yet been verified against a generated relay
 binary.

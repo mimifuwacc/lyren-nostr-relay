@@ -1,0 +1,115 @@
+// Validate, acknowledge, persist, and publish NIP-01 EVENT commands.
+let env.package.src.nostr.protocol.(event_id, event_is_valid, event_kind)
+let env.package.src.nostr.storage.(event_is_duplicate, event_is_ephemeral, event_is_retained)
+let env.package.src.relay.bus.(publish)
+
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom, zero_divisor),
+  mem.(alloc, provider, ref),
+  num.(i64),
+  option.(none, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(bytes, str, string),
+)
+let env.std.(
+  channel.(line, send),
+  fs,
+  host.(io_error, missing),
+  encoding.json.(problem),
+  text.rules.substrings.(first, found),
+)
+
+let {pub} load_events : () -> result string io_error / alloc, fail oom, fs.read :=
+  | () -> match fs.read_to_string ".data/relay-events.jsonl" with
+    | err missing -> ok (string.copy "")
+    | err cause -> err cause
+    | ok data -> ok data
+
+let save_event : str -> result bool io_error / alloc, diverge, fail oom, fs.read, fs.write :=
+  | raw -> match fs.create_dir_all ".data" with
+    | err cause -> err cause
+    | ok _ -> match fs.read_to_string ".data/relay-events.jsonl" with
+      | ok stored -> match event_is_duplicate stored raw with
+        | true -> ok false
+        | false -> append_event_record raw
+      | err missing -> append_event_record raw
+      | err cause -> err cause
+
+let append_event_record : str -> result bool io_error / alloc, fail oom, fs.write :=
+  | raw -> match fs.append_text ".data/relay-events.jsonl" "${raw}\n" with
+    | err cause -> err cause
+    | ok _ -> ok true
+
+let {pub} handle_event_line :
+  ref line -> provider -> line -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | outgoing room publisher raw -> match first (str.bytes "\n") (str.bytes raw) with
+    | found _ -> queue_notice outgoing (string.view "event must use one JSON line")
+    | _ -> match first (str.bytes "\r") (str.bytes raw) with
+      | found _ -> queue_notice outgoing (string.view "event must use one JSON line")
+      | _ -> match event_is_valid room raw with
+        | false -> handle_invalid_event outgoing raw
+        | true -> match (event_id raw, event_kind raw) with
+          | (some id, some kind) -> handle_valid_event outgoing publisher raw (string.view id) kind
+          | _ -> queue_notice outgoing (string.view "malformed event id")
+
+let handle_invalid_event :
+  ref line -> str -> result () io_error / async, net, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing raw -> match event_id raw with
+    | none -> queue_notice outgoing (string.view "malformed event id")
+    | some id -> send_ok_queued outgoing (string.view id) false "invalid: event validation failed"
+
+let send_ok_queued : ref line -> str -> bool -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing id accepted reason -> match accepted with
+    | true -> queue_text outgoing (string.view "[\"OK\",\"${id}\",true,\"${reason}\"]")
+    | false -> queue_text outgoing (string.view "[\"OK\",\"${id}\",false,\"${reason}\"]")
+
+let handle_valid_event :
+  ref line -> line -> str -> str -> i64 ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing publisher raw id kind -> match event_is_ephemeral kind with
+    | true -> match send_ok_queued outgoing id true "" with
+      | err e -> err e
+      | ok _ -> publish (ref publisher) raw
+    | false -> persist_unseen_event outgoing publisher raw id
+
+let persist_unseen_event :
+  ref line -> line -> str -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing publisher raw id -> match load_events () with
+    | err _ -> persist_event outgoing publisher raw id
+    | ok stored -> handle_stored_events outgoing publisher raw id stored
+
+let handle_stored_events :
+  ref line -> line -> str -> str -> string ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing publisher raw id stored -> match event_is_duplicate stored raw with
+    | true -> send_ok_queued outgoing id true ""
+    | false -> persist_event outgoing publisher raw id
+
+let persist_event :
+  ref line -> line -> str -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing publisher raw id -> match save_event raw with
+    | err _ -> send_ok_queued outgoing id false "error: event storage failed"
+    | ok false -> send_ok_queued outgoing id true ""
+    | ok true -> match send_ok_queued outgoing id true "" with
+      | err e -> err e
+      | ok _ -> publish_persisted_event publisher raw
+
+let publish_persisted_event : line -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | publisher raw -> match load_events () with
+    | err _ -> publish (ref publisher) raw
+    | ok stored -> match event_is_retained stored raw with
+      | true -> publish (ref publisher) raw
+      | false -> ok ()
+
+let queue_text : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing text -> send outgoing (string.view "T${text}")
+
+let queue_notice : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing text -> queue_text outgoing (string.view "[\"NOTICE\",\"${text}\"]")

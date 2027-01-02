@@ -1,0 +1,224 @@
+// WebSocket session lifecycle, frame dispatch, and serialized socket writer.
+let env.package.src.relay.commands.(command_name, event_body)
+let env.package.src.relay.bus.(register, unregister)
+let env.package.src.relay.event_ingest.(handle_event_line)
+let env.package.src.relay.subscriptions.(broadcast_live_event, handle_writer_command, subscription)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload)
+let env.package.src.relay.websocket_frames.(read_websocket_frame, websocket_message)
+let env.package.src.relay.websocket_output.(send_control, send_text)
+
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom, zero_divisor),
+  mem.(alloc, arena, mut, provider, ref),
+  num.(u8),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async, future, scope, spawn),
+  text.(bytes, str, string),
+)
+let env.std.(
+  channel.(close, line, pair, receive, send),
+  encoding.json.(problem),
+  host.(io_error),
+  net.tcp,
+  text.(cut),
+  vec,
+  vec.(truncate),
+)
+
+let {pub} websocket_action := (continue_reading : bool, graceful_close : bool)
+let writer_input := (peer : ref tcp.stream, receiver : line, room : provider)
+
+let {pub} websocket_session :
+  line -> ref tcp.stream ->
+    result (
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer -> match pair () with
+    | err cause -> err cause
+    | ok (updates, receiver) -> match register (ref publisher) updates with
+      | err cause -> (
+        let _ := close updates;
+        let _ := close receiver;
+        err cause
+      )
+      | ok _ -> websocket_session_ready publisher peer updates receiver
+
+let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing receiver -> with scope 1
+    let room := arena 1048576
+    let writer_room := arena 1048576
+    let input := writer_input (peer := peer, receiver := receiver, room := writer_room)
+    let writer := spawn (future (websocket_writer_start input))
+    let frame := mut (vec.empty_in room ())
+    let fragments := mut (vec.empty_in room ())
+    let incoming := websocket_reader publisher peer outgoing room frame 0 fragments
+    let _ := close outgoing
+    let _ := unregister (ref publisher) outgoing
+    let writing := match incoming with
+      | ok true -> writer.await
+      | _ -> (
+        let _ := close receiver;
+        writer.await
+      )
+    let _ := close receiver
+    match incoming with
+      | err cause -> err cause
+      | ok _ -> writing
+
+let websocket_writer_start : writer_input -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | input -> match input with
+    | writer_input (peer := peer, receiver := receiver, room := room) -> (
+    let empty := vec.empty_in room ();
+    let subscriptions := mut empty;
+    websocket_writer peer receiver room subscriptions
+    )
+
+let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) ->
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragment_opcode fragments -> match read_websocket_frame peer frame with
+    | err cause -> err cause
+    | ok none -> ok false
+    | ok (some message) -> match message.opcode with
+      | 8 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
+      | 9 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
+      | 10 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
+      | 1 when fragment_opcode = 0 -> read_data_message publisher peer outgoing room frame 1 fragments message
+      | 2 when fragment_opcode = 0 -> queue_close outgoing "03eb"
+      | 0 when fragment_opcode > 0 -> read_continuation_message publisher peer outgoing room frame fragment_opcode fragments message
+      | _ -> queue_close outgoing "03ea"
+
+let read_control_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragment_opcode fragments message -> match process_websocket_message publisher outgoing room message with
+    | err cause -> err cause
+    | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
+      let _ := vec.truncate 0 frame;
+      websocket_reader publisher peer outgoing room frame fragment_opcode fragments
+    )
+    | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
+
+let read_data_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
+    | false -> queue_close outgoing "03f1"
+    | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
+    | true -> (
+      let _ := vec.truncate 0 frame;
+      websocket_reader publisher peer outgoing room frame opcode fragments
+    )
+
+let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragment_opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
+    | false -> queue_close outgoing "03f1"
+    | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
+    | true -> (
+      let _ := vec.truncate 0 frame;
+      websocket_reader publisher peer outgoing room frame fragment_opcode fragments
+    )
+
+let finish_text_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> mut (vec u8) ->
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher peer outgoing room frame fragments -> match str.from_utf8 (vec.view fragments) with
+    | err _ -> queue_close outgoing "03ef"
+    | ok text -> match process_websocket_message publisher outgoing room (websocket_message (opcode := 1, fin := true, payload := string.copy text)) with
+      | err cause -> err cause
+      | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
+        let _ := vec.truncate 0 frame;
+        let _ := vec.truncate 0 fragments;
+        websocket_reader publisher peer outgoing room frame 0 fragments
+      )
+      | ok (websocket_action (continue_reading := false, graceful_close := graceful)) -> ok graceful
+
+let process_websocket_message : line -> ref line -> provider -> websocket_message ->
+    result websocket_action io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | publisher outgoing room message -> match message.opcode with
+    | 8 -> match queue_text outgoing (string.view "X${string.view message.payload}") with
+      | err e -> err e
+      | ok _ -> ok (websocket_action (continue_reading := false, graceful_close := true))
+    | 9 -> match queue_text outgoing (string.view "P${string.view message.payload}") with
+      | err e -> err e
+      | ok _ -> ok (websocket_action (continue_reading := true, graceful_close := false))
+    | 10 -> ok (websocket_action (continue_reading := true, graceful_close := false))
+    | 1 -> match handle_client_command outgoing room publisher (string.view message.payload) with
+      | err e -> err e
+      | ok _ -> ok (websocket_action (continue_reading := true, graceful_close := false))
+    | _ -> ok (websocket_action (continue_reading := false, graceful_close := false))
+
+let queue_text : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing text -> send outgoing (string.view "T${text}")
+
+let queue_close : ref line -> str -> result bool io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing payload -> match queue_text outgoing (string.view "X${payload}") with
+    | err cause -> err cause
+    | ok _ -> ok true
+
+let queue_notice : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing text -> queue_text outgoing (string.view "[\"NOTICE\",\"${text}\"]")
+
+let handle_client_command : ref line -> provider -> line -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | outgoing room publisher payload -> match command_name payload with
+    | some name when string.view name = "EVENT" -> match event_body payload with
+      | some raw -> handle_event_line outgoing room publisher (string.view raw)
+      | none -> queue_notice outgoing "malformed EVENT command"
+    | some name when string.view name = "REQ" -> queue_text outgoing (string.view "C${payload}")
+    | some name when string.view name = "CLOSE" -> queue_text outgoing (string.view "C${payload}")
+    | _ -> queue_notice outgoing (string.view "unsupported NIP-01 command")
+
+let websocket_writer : ref tcp.stream -> line -> provider -> mut (vec subscription) ->
+    result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | peer receiver room subscriptions -> match receive (ref receiver) with
+    | err cause -> err cause
+    | ok none -> ok ()
+    | ok (some message) -> match write_queued_message peer room subscriptions (string.view message) with
+      | err cause -> err cause
+      | ok false -> ok ()
+      | ok true -> websocket_writer peer receiver room subscriptions
+
+let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) -> str ->
+    result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | peer room subscriptions message -> match cut "E" message with
+    | some ("", event) -> match broadcast_live_event peer subscriptions event with
+      | err cause -> err cause
+      | ok _ -> ok true
+    | _ -> match cut "T" message with
+      | some ("", text) -> match send_text peer (string.copy text) with
+        | err cause -> err cause
+        | ok _ -> ok true
+      | _ -> match cut "P" message with
+        | some ("", payload) -> (
+          let control_room := arena 256;
+          let control := mut (vec.empty_in control_room ());
+          match decode_control_payload payload control with
+            | false -> ok true
+            | true -> match send_control peer 138 (vec.view control) with
+              | err cause -> err cause
+              | ok _ -> ok true
+        )
+        | _ -> match cut "X" message with
+          | some ("", payload) -> (
+            let control_room := arena 256;
+            let control := mut (vec.empty_in control_room ());
+            match decode_close_payload payload control with
+              | false -> (
+                match decode_control_payload "03ea" control with
+                  | false -> ok false
+                  | true -> match send_control peer 136 (vec.view control) with
+                    | err cause -> err cause
+                    | ok _ -> ok false
+              )
+              | true -> match send_control peer 136 (vec.view control) with
+                | err cause -> err cause
+                | ok _ -> ok false
+          )
+          | _ -> match cut "C" message with
+            | some ("", command) -> match handle_writer_command peer subscriptions command with
+              | err cause -> err cause
+              | ok _ -> ok true
+            | _ -> ok true
+

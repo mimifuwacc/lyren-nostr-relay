@@ -1,0 +1,177 @@
+// Per-connection NIP-01 subscriptions and historical/live event delivery.
+let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
+let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.package.src.relay.commands.(command_name, subscription_id_is_valid)
+let env.package.src.relay.event_ingest.(load_events)
+let env.package.src.relay.websocket_output.(send_eose, send_notice, send_text, write_event_header)
+
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom, zero_divisor),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.json, encoding.json.(json, problem),
+  fs,
+  host.(io_error),
+  list.(cons, list, nil),
+  net.tcp,
+  slice,
+  slice.(take),
+  text.(cut),
+  text.rules.substrings.(first, found),
+  vec,
+  vec.(at, push, remove, reserve),
+)
+
+let {pub} subscription := (id : string, filters : string)
+
+let {pub} handle_writer_command : ref tcp.stream -> mut (vec subscription) -> str -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | peer subscriptions payload -> match command_name payload with
+    | some name when string.view name = "REQ" -> handle_request peer subscriptions payload
+    | some name when string.view name = "CLOSE" -> match close_parts payload with
+      | some id -> (remove_subscription subscriptions (string.view id); ok ())
+      | none -> send_notice peer "malformed CLOSE command"
+    | _ -> send_notice peer "unsupported NIP-01 command"
+
+let handle_request :
+  ref tcp.stream -> mut (vec subscription) -> str ->
+    result (
+    ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | peer subscriptions payload -> match request_parts payload with
+    | none -> send_notice peer "malformed REQ command"
+    | some (subscription, filters) -> match subscription_id_is_valid (string.view subscription) with
+      | false -> send_closed peer subscription "invalid: subscription id must be 1 to 64 characters"
+      | true -> (
+        remove_subscription subscriptions (string.view subscription);
+        match filters_are_valid (string.view filters) with
+        | false -> send_closed peer subscription "invalid: unsupported or malformed REQ filters"
+        | true -> (
+          remember_subscription subscriptions (string.view subscription) (string.view filters);
+          match load_events () with
+          | err _ -> (
+            remove_subscription subscriptions (string.view subscription);
+            send_closed peer subscription "error: event storage failed"
+          )
+          | ok data -> (
+            let filter_text := string.view filters;
+            let found := event_lines_for_initial data;
+            match send_subscription_events peer subscription (initial_filter_states filter_text) found with
+              | err e -> err e
+              | ok _  -> complete_request peer subscription
+          )
+        )
+      )
+
+let complete_request : ref tcp.stream -> string ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer id -> match send_eose peer id with
+    | err e -> err e
+    | ok _ -> ok ()
+
+let remember_subscription : mut (vec subscription) -> str -> str -> () / alloc, state, fail oom, diverge :=
+  | subscriptions id filters -> (
+    let needed := match has_subscription subscriptions id 0 with
+      | true -> vec.len subscriptions
+      | false -> vec.len subscriptions + 1;
+    match vec.reserve needed subscriptions with
+      | err _ -> fail (oom ())
+      | ok _ -> (
+        remove_subscription subscriptions id;
+        let entry := subscription (id := string.copy id, filters := string.copy filters);
+        match vec.push entry subscriptions with
+          | err _ -> fail (oom ())
+          | ok _ -> ()
+      )
+  )
+
+let has_subscription : ref (vec subscription) -> str -> u32 -> bool :=
+  | subscriptions id at when at < vec.len subscriptions -> match vec.at at subscriptions with
+    | some current when string.view current.id = id -> true
+    | _ -> has_subscription subscriptions id (at + 1)
+  | _ _ _ -> false
+
+let remove_subscription : mut (vec subscription) -> str -> () / state, diverge :=
+  | subscriptions id -> remove_subscription_at subscriptions id 0
+
+let remove_subscription_at : mut (vec subscription) -> str -> u32 -> () / state, diverge :=
+  | subscriptions id at when at < vec.len subscriptions -> match vec.at at subscriptions with
+    | some current when string.view current.id = id -> (
+      let _ := vec.remove at subscriptions;
+      remove_subscription_at subscriptions id at
+    )
+    | _ -> remove_subscription_at subscriptions id (at + 1)
+  | _ _ _ -> ()
+
+let {pub} broadcast_live_event : ref tcp.stream -> mut (vec subscription) -> str ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | peer subscriptions raw -> broadcast_live_event_at peer subscriptions raw 0
+
+let broadcast_live_event_at : ref tcp.stream -> mut (vec subscription) -> str -> u32 ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | peer subscriptions raw at when at < vec.len subscriptions -> match vec.at at subscriptions with
+    | none -> broadcast_live_event_at peer subscriptions raw (at + 1)
+    | some current -> match raw_event_matches_any_filter (string.view current.filters) raw with
+      | false -> broadcast_live_event_at peer subscriptions raw (at + 1)
+      | true -> match send_event_line peer current.id raw with
+        | err e -> err e
+        | ok _ -> broadcast_live_event_at peer subscriptions raw (at + 1)
+  | _ _ _ _ -> ok ()
+
+let send_closed : ref tcp.stream -> ref string -> string -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | peer subscription reason -> send_text peer "[\"CLOSED\",${string.view subscription},\"${reason}\"]"
+
+let request_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
+  | payload -> (
+    let command := json.parse payload;
+    match command with
+      | json.items (cons (json.text "REQ", cons (json.text id, filters))) ->
+        some (json.encode (json.text id), json.encode (json.items filters))
+      | _ -> none
+  )
+
+let close_parts : str -> option string / alloc, fail oom, fail problem :=
+  | payload -> (
+    let command := json.parse payload;
+    match command with
+      | json.items (cons (json.text "CLOSE", cons (json.text id, nil))) when subscription_id_is_valid (string.view id) -> some (json.encode (json.text id))
+      | _ -> none
+  )
+
+let send_subscription_events :
+  ref tcp.stream -> ref string -> list filter_state -> list string ->
+    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+  | _ _ _ nil -> ok ()
+  | peer subscription filters (cons (raw, later)) -> match select_event_for_initial filters (string.view raw) with
+    | (updated, false) -> send_subscription_events peer subscription updated later
+    | (updated, true) -> match send_event_line peer subscription (string.view raw) with
+      | err cause -> err cause
+      | ok _ -> send_subscription_events peer subscription updated later
+
+let send_event_line :
+  ref tcp.stream -> ref string -> str ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer subscription raw -> (
+    let prefix := str.bytes "[\"EVENT\",";
+    let middle := str.bytes ",";
+    let suffix := str.bytes "]";
+    let length := slice.len prefix + str.len (string.view subscription) + slice.len middle + str.len raw + slice.len suffix;
+    match write_event_header peer 129 length with
+      | err e -> err e
+      | ok _ -> match tcp.write peer prefix with
+        | err e -> err e
+        | ok _ -> match tcp.write peer (str.bytes (string.view subscription)) with
+          | err e -> err e
+          | ok _ -> match tcp.write peer middle with
+            | err e -> err e
+            | ok _ -> match tcp.write peer (str.bytes raw) with
+              | err e -> err e
+              | ok _ -> tcp.write peer suffix
+  )
