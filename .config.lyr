@@ -34,7 +34,7 @@ let subscriptions := lib (name := "subscriptions", source := "src/relay/subscrip
 
 let websocket_connection := lib (name := "websocket_connection", source := "src/relay/websocket_connection.lyr", deps := [commands, bus, event_ingest, subscriptions, websocket_payload, websocket_frames, websocket_output])
 
-let relay         := binary (name := "relay", source := "src/relay/relay.lyr", deps := [protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, websocket_output, http_headers, relay_info, event_ingest, subscriptions, websocket_connection])
+let relay         := binary (name := "relay", source := "src/relay/relay.lyr", deps := [protocol, bus, websocket_connection, http_headers, relay_info, websocket_output])
 let crypto_vectors := suite (name := "crypto_vectors", source := "tests/crypto.lyr", deps := [sha1, sha256, schnorr])
 let protocol_vectors := suite (name := "protocol_vectors", source := "tests/protocol.lyr", deps := [protocol])
 let storage_vectors := suite (name := "storage_vectors", source := "tests/storage.lyr", deps := [storage])
