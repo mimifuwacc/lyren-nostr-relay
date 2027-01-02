@@ -99,11 +99,13 @@ between fragments. Non-IPv4 listener configuration remains incomplete.
 
 All nine declared suites pass (103 cases). Individual relay and WebSocket source
 units pass `lyr check`, but the project-wide `lyr check` currently stops at the
-standard filesystem library's 65,520-node syntax-tree limit. The current Lyren
-Coda backend does not generate the full relay binary: the native Apple Silicon target reports
-`unsupported effects`, and the x64 Linux target reports `unsupported expression`.
-The full runtime behavior has not yet been verified against a generated relay
-binary.
+standard filesystem library's 65,520-node syntax-tree limit. The native Apple
+Silicon Coda target does not support network sockets yet, so its
+`unsupported effects` result is an expected target limitation. A minimal TCP
+listener builds for x64 Linux, but this relay still fails there with
+`unsupported expression@108869`; the unsupported expression has not yet been
+isolated. The full runtime behavior has not yet been verified against a
+generated relay binary.
 
 ## Cryptographic assurance
 
