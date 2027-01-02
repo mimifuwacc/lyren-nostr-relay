@@ -104,28 +104,9 @@ let {pub} send_notice :
 let {pub} send_text :
   ref tcp.stream -> string ->
     result () io_error / async, net, alloc, diverge :=
-  | peer payload when str.len (string.view payload) ≤ 125   -> (
-    let room   := arena 2;
-    let header := mut (vec.empty_in room ());
-    let _      := vec.push (u8 129) header;
-    let _      := vec.push (u8 (str.len (string.view payload) & 127)) header;
-    match tcp.write peer (vec.view header) with
-      | err e -> err e
-      | ok _  -> tcp.write peer (str.bytes (string.view payload))
-  )
-  | peer payload when str.len (string.view payload) ≤ 65535 -> (
-    let length := str.len (string.view payload);
-    let room   := arena 4;
-    let header := mut (vec.empty_in room ());
-    let _      := vec.push (u8 129) header;
-    let _      := vec.push (u8 126) header;
-    let _      := vec.push (u8 (length >> 8 & 255)) header;
-    let _      := vec.push (u8 (length & 255)) header;
-    match tcp.write peer (vec.view header) with
-      | err e -> err e
-      | ok _  -> tcp.write peer (str.bytes (string.view payload))
-  )
-  | _ _ -> ok ()
+  | peer payload -> match write_event_header peer 129 (str.len (string.view payload)) with
+    | err e -> err e
+    | ok _  -> tcp.write peer (str.bytes (string.view payload))
 
 let {pub} finish_response : ref tcp.stream -> str -> u32 / async, net, diverge :=
   | peer body -> match tcp.write peer (str.bytes body) with
