@@ -17,6 +17,24 @@ let {pub} request_header_length : bytes -> option u32 :=
 let {pub} header_value : str -> str -> option string / alloc, fail oom, diverge :=
   | request wanted -> find_header request wanted 0 (str.len request)
 
+// Count occurrences so singleton handshake fields can reject duplicates.
+let {pub} header_count : str -> str -> u32 / alloc, fail oom, diverge :=
+  | request wanted -> count_header_at request wanted 0 (str.len request) 0
+
+let count_header_at : str -> str -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | request wanted at total count when at < total -> (
+    let remaining := slice.drop at (str.bytes request);
+    match first (str.bytes "\r\n") remaining with
+      | found 0 -> count
+      | found length -> match str.from_utf8 (slice.take length remaining) with
+        | err _ -> count
+        | ok line -> match header_from_line line wanted with
+          | some _ -> count_header_at request wanted (at + length + 2) total (count + 1)
+          | none -> count_header_at request wanted (at + length + 2) total count
+      | _ -> count
+  )
+  | _ _ _ _ count -> count
+
 let find_header : str -> str -> u32 -> u32 -> option string / alloc, fail oom, diverge :=
   | request wanted at total when at < total -> (
     let remaining := slice.drop at (str.bytes request);

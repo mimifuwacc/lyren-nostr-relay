@@ -1,0 +1,31 @@
+// Validate WebSocket HTTP/1.1 opening handshakes.
+let env.package.src.relay.websocket_handshake.(websocket_request_is_valid)
+let env.core.(bool.(bool, false, true), text.(str))
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "accepts the RFC 6455 example handshake"
+      expect "${websocket_request_is_valid valid_handshake}" "true"
+    with it "rejects duplicate Sec-WebSocket-Key fields"
+      expect "${websocket_request_is_valid duplicate_key_handshake}" "false"
+    with it "rejects duplicate Host fields"
+      expect "${websocket_request_is_valid duplicate_host_handshake}" "false"
+    with it "rejects a missing Sec-WebSocket-Key"
+      expect "${websocket_request_is_valid missing_key_handshake}" "false"
+    with it "rejects an invalid key encoding"
+      expect "${websocket_request_is_valid invalid_key_handshake}" "false"
+    with it "rejects a non-WebSocket upgrade token"
+      expect "${websocket_request_is_valid invalid_upgrade_handshake}" "false"
+
+let valid_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let duplicate_key_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let duplicate_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let missing_key_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n"
+
+let invalid_key_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ\r\n\r\n"
+
+let invalid_upgrade_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: h2c\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"

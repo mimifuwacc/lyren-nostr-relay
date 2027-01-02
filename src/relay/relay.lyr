@@ -1,8 +1,9 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
-let env.package.src.nostr.protocol.(websocket_accept_digest, websocket_key_is_valid)
+let env.package.src.nostr.protocol.(websocket_accept_digest)
+let env.package.src.relay.websocket_handshake.(websocket_request_is_valid)
 let env.package.src.relay.bus.(register, run, unregister)
 let env.package.src.relay.websocket_connection.(websocket_session_ready)
-let env.package.src.relay.http_headers.(ascii_lower_equal, header_accepts_media_type, header_has_token, header_value, request_header_length, request_header_read_size, request_line_is_http11)
+let env.package.src.relay.http_headers.(header_accepts_media_type, header_value, request_header_length, request_header_read_size)
 let env.package.src.relay.info.(relay_information)
 let env.package.src.relay.websocket_output.(finish_response, respond)
 
@@ -128,7 +129,7 @@ let route :
           "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
       )
     | _ -> match header_value request "upgrade" with
-      | some _ -> match valid_websocket_request request with
+      | some _ -> match websocket_request_is_valid request with
         | true -> upgrade publisher peer request pending
         | false -> respond peer (
           string.view "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -148,24 +149,6 @@ let respond_plain_info : ref tcp.stream -> result () io_error / async, net, dive
     string.view
       "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
   )
-
-let valid_websocket_request : str -> bool / alloc, fail bounds, fail oom, fail problem, diverge :=
-  | request -> match (
-    first (str.bytes "GET ") (str.bytes request),
-    request_line_is_http11 request,
-    header_value request "host",
-    header_value request "upgrade",
-    header_value request "connection",
-    header_value request "sec-websocket-version",
-    header_value request "sec-websocket-key"
-  ) with
-    | (found 0, true, some host, some upgrade, some connection, some version, some key) ->
-      0 < str.len (string.view host)
-        ∧ header_has_token (string.view upgrade) "websocket"
-        ∧ header_has_token (string.view connection) "upgrade"
-        ∧ ascii_lower_equal (string.view version) "13"
-        ∧ websocket_key_is_valid (string.view key)
-    | _ -> false
 
 let upgrade :
   line -> ref tcp.stream -> str -> bytes ->

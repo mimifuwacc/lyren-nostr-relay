@@ -1,0 +1,25 @@
+// Validate an HTTP/1.1 WebSocket opening handshake.
+let env.package.src.nostr.protocol.(websocket_key_is_valid)
+let env.package.src.relay.http_headers.(ascii_lower_equal, header_count, header_has_token, header_value, request_line_is_http11)
+let env.core.(array.(slice), bool.(bool, false, true), effect.(diverge, fail), failure.(bounds, oom), mem.(alloc), num.(u32), option.(some), text.(bytes, str, string))
+let env.std.(slice, slice.(take), text.rules.substrings.(first, found))
+
+let {pub} websocket_request_is_valid : str -> bool / alloc, fail oom, diverge :=
+  | request -> match (
+    first (str.bytes "GET ") (str.bytes request),
+    request_line_is_http11 request,
+    header_value request "host",
+    header_count request "host",
+    header_value request "upgrade",
+    header_value request "connection",
+    header_value request "sec-websocket-version",
+    header_value request "sec-websocket-key",
+    header_count request "sec-websocket-key"
+  ) with
+    | (found 0, true, some host, 1, some upgrade, some connection, some version, some key, 1) ->
+      0 < str.len (string.view host)
+        ∧ header_has_token (string.view upgrade) "websocket"
+        ∧ header_has_token (string.view connection) "upgrade"
+        ∧ ascii_lower_equal (string.view version) "13"
+        ∧ websocket_key_is_valid (string.view key)
+    | _ -> false

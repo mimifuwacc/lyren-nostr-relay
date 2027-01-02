@@ -10,6 +10,7 @@ A Nostr relay implemented in Lyren.
 - `src/relay/websocket_connection.lyr` owns WebSocket session lifecycle, frame assembly, and the serialized writer.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
 - `src/relay/http_headers.lyr` reads HTTP headers without case-sensitive field-name assumptions.
+- `src/relay/websocket_handshake.lyr` validates HTTP/1.1 WebSocket opening handshakes.
 - `src/relay/info.lyr` defines the NIP-11 relay information document.
 - `src/relay/event_log.lyr` reads stored events independently of event verification.
 - `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
@@ -24,6 +25,7 @@ A Nostr relay implemented in Lyren.
 - `tests/protocol.lyr` checks signed event verification with UTF-8 and escaped content, malformed event rejection, and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `tests/http_headers.lyr` checks bounded HTTP header reads.
+- `tests/websocket_handshake.lyr` checks valid and malformed WebSocket opening handshakes.
 - `tests/websocket_frames.lyr` checks payload limits, buffered bytes, and exact outgoing length headers.
 - `.config.lyr` declares the package graph.
 
@@ -75,9 +77,11 @@ the header terminator does not arrive within that limit. It serves NIP-11 relay
 information with its project homepage, supported NIPs, and the enforced message
 and subscription ID limits. It responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
-and `CLOSE` messages. It validates that `Sec-WebSocket-Key` decodes to the
-required 16-byte nonce. It checks event IDs against the canonical NIP-01
-serialization, verifies BIP-340 signatures, rejects duplicate standard event
+and `CLOSE` messages. It validates that `Sec-WebSocket-Key` appears exactly once and decodes to the
+required 16-byte nonce per [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.2.1), and rejects duplicate `Host` fields per
+[RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2.2). It checks
+event IDs against the canonical NIP-01 serialization, verifies BIP-340
+signatures, rejects duplicate standard event
 fields, and reads identifiers and numeric metadata only from top-level JSON
 members. JSON escapes in identifier names and values are decoded before ID
 validation and `OK` replies; only 64-character lowercase hexadecimal IDs can

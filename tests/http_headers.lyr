@@ -1,5 +1,5 @@
 // Header reads stay within the relay's fixed 8 KiB request limit.
-let env.package.src.relay.http_headers.(header_accepts_media_type, request_header_length, request_header_read_size)
+let env.package.src.relay.http_headers.(header_accepts_media_type, header_count, request_header_length, request_header_read_size)
 let env.core.(array.(slice), bool.(bool, false, true), option.(none, some), text.(bytes))
 let env.std.slice.(drop)
 let env.std.testing.(expect, it, suite)
