@@ -7,7 +7,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(bounds, oom, zero_divisor),
-  mem.(alloc, provider, ref),
+  mem.(alloc, arena, provider, ref),
   num.(i64),
   option.(none, some),
   result.(err, ok, result),
@@ -46,15 +46,20 @@ let append_event_record : str -> result bool io_error / alloc, fail oom, fs.writ
 let {pub} handle_event_line :
   ref line -> provider -> line -> str ->
     result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | outgoing room publisher raw -> match first (str.bytes "\n") (str.bytes raw) with
+  | outgoing _ publisher raw -> match first (str.bytes "\n") (str.bytes raw) with
     | found _ -> queue_notice outgoing (string.view "event must use one JSON line")
     | _ -> match first (str.bytes "\r") (str.bytes raw) with
       | found _ -> queue_notice outgoing (string.view "event must use one JSON line")
-      | _ -> match event_is_valid room raw with
+      | _ -> (
+        // Signature verification uses bump allocations; give each event a
+        // short-lived arena so a session cannot exhaust its frame buffer room.
+        let validation_room := arena 1048576;
+        match event_is_valid validation_room raw with
         | false -> handle_invalid_event outgoing raw
         | true -> match (event_id raw, event_kind raw) with
           | (some id, some kind) -> handle_valid_event outgoing publisher raw (string.view id) kind
           | _ -> queue_notice outgoing (string.view "malformed event id")
+      )
 
 let handle_invalid_event :
   ref line -> str -> result () io_error / async, net, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
