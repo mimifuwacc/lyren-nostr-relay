@@ -1,9 +1,9 @@
 # Lyren Coda build investigation
 
-The relay source passes Lyren's checker and the declared test suites, but its
-x64 Linux Coda build currently fails with `unsupported expression`. The
-failure is inside the generated relay dependency graph; its exact source
-expression has not been identified.
+The relay source passes the focused Lyren checks and declared test suites, but
+its x64 Linux Coda build currently fails with `unsupported expression`. The
+failure is in the WebSocket session path. The generated expression has not yet
+been mapped back to a particular source expression.
 
 ## Minimal reproduction
 
@@ -51,8 +51,19 @@ lyr build --target x64_linux --dialect full src/relay/relay.lyr
 ```
 
 The diagnostic offset can move as source declarations change, so the stable
-reproducer is the paired probe result rather than its numeric offset. No
-upstream Lyren issue has been filed from this workspace.
+reproducer is the paired probe result rather than its numeric offset. Further
+isolation shows that a copy of `websocket_connection.lyr` with its original
+`websocket_session_ready` body fails, while replacing that body's implementation
+with `ok ()` builds. Replacing the writer and reader implementations alone does
+not make the original session body build. Removing the WebSocket route and its
+imports from a copy of `relay.lyr` builds successfully. This places the failure
+in the scope/task structure of `websocket_session_ready`, but does not identify
+the exact unsupported node or prove a general Coda limitation.
+
+Simple controls for a one-child scope, a TCP write task, and a mutable vector
+that remains live across an await build independently. The failure therefore
+needs more than any one of those constructs by itself. No upstream Lyren issue
+has been filed from this workspace.
 
 ## Interpreter limit
 
