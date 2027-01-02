@@ -1,4 +1,5 @@
 // Minimal x64 Linux Coda probe for a scoped task beside the relay subscriptions module.
+// The subscription type graph still compiles inside a scoped async function.
 let env.package.src.relay.subscriptions.(subscription)
 let env.core.num.(u32)
 let env.core.task.(async, scope)

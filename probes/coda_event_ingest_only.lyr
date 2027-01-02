@@ -1,0 +1,4 @@
+let env.package.src.relay.event_ingest.(handle_event_line)
+let env.core.num.(u32)
+
+let main : () -> u32 := | () -> 7

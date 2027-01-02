@@ -18,6 +18,8 @@ lyr build --target x64_linux --dialect full probes/coda_import_without_scope.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_without_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_without_scope.lyr
+lyr build --target x64_linux --dialect full probes/coda_event_ingest_only.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_event_ingest_only.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protocol.lyr
 ```
@@ -31,13 +33,16 @@ The current failing controls are broader. The scope plus event-ingest graph
 fails at `unsupported expression@10016`, while the scope plus filters, storage,
 protocol, commands, bus, and WebSocket output graph fails at
 `unsupported expression@6765`. Removing `protocol` from the latter graph makes
-it build. The event-ingest graph also builds without a scope; scoped imports of
-protocol or bus alone build. A scoped worker calling `tcp.write` and one calling
-`fs.read_to_string` build on their own. These results leave an interaction
-between scope lowering and the combined dependency graph, without identifying
-the specific source expression. Lyren issue #9277 covers task behavior around
-handlers and providers in a scope and is closed with a specification change
-and cases. These probes do not establish a connection to that issue.
+it build. The broad event-ingest graph builds without a scope. In contrast, a
+minimal probe that imports only `event_ingest.handle_event_line` fails before
+Coda lowering with `N20` in Lyren's `std/num/shortest.lyr`, both with and
+without a scope. This is a separate failure mode and suggests that the import
+set matters, but it does not identify a source expression. Scoped imports of
+protocol or bus alone build. A scoped worker calling `tcp.write` and one
+calling `fs.read_to_string` build on their own. Lyren issue #9277 covers task
+behavior around handlers and providers in a scope and is closed with a
+specification change and cases. These probes do not establish a connection to
+that issue.
 
 The full relay has the same failure:
 

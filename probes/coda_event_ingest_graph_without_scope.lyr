@@ -1,3 +1,4 @@
+// Import the current event-ingest dependency graph without a scoped worker.
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.nostr.storage.(event_lines_for_initial)
 let env.package.src.relay.commands.(command_name, subscription_id_is_valid)
