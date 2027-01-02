@@ -1,0 +1,8 @@
+let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
+let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.package.src.relay.commands.(command_name, subscription_id_is_valid)
+let env.package.src.relay.event_ingest.(load_events)
+let env.package.src.relay.websocket_output.(send_eose, send_notice, send_text, write_event_header)
+let env.core.num.(u32)
+
+let main : () -> u32 := | () -> 7

@@ -14,6 +14,9 @@ lyr check probes/coda_scope_with_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_without_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_import_without_scope.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_with_event_ingest_graph.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_without_event_ingest_graph.lyr
+lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_without_scope.lyr
 ```
 
 The first command succeeds. The second currently fails in `next_coda` with
@@ -26,6 +29,16 @@ expression is in the relay module, its generated dependency, or Coda itself.
 The import-only control also builds successfully. Together, the probes narrow
 the failure to the combination of the subscriptions dependency graph and a
 scoped async function in the same unit.
+
+The dependency graph control narrows this further. The probe importing the
+filters, storage, commands, event ingest, and WebSocket output dependencies
+fails when it also has a scope. The same graph builds without a scope, and the
+same scoped probe builds when `event_ingest` is omitted. The unsupported
+expression therefore involves the `event_ingest` dependency graph and Coda's
+scope lowering; the specific source expression remains unknown. This may be
+related to the documented pending support for worker tasks that ask the host
+([Lyren issue #9277](https://github.com/lyren-lang/lyren/issues/9277)), but the
+probes do not prove that connection.
 
 The full relay has the same failure:
 
