@@ -1,5 +1,5 @@
 // Header reads stay within the relay's fixed 8 KiB request limit.
-let env.package.src.relay.http_headers.(request_header_read_size)
+let env.package.src.relay.http_headers.(header_accepts_media_type, request_header_read_size)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -12,3 +12,11 @@ let main :=
       expect "${request_header_read_size 8191}" "1"
     with it "stops reads at the header limit"
       expect "${request_header_read_size 8192}" "0"
+    with it "matches an exact media type in an Accept list"
+      expect "${header_accepts_media_type "text/plain, application/nostr+json" "application/nostr+json"}" "true"
+    with it "matches a media type with parameters"
+      expect "${header_accepts_media_type "application/nostr+json; charset=utf-8" "application/nostr+json"}" "true"
+    with it "rejects a media type that only contains the requested text"
+      expect "${header_accepts_media_type "text/plain; example=application/nostr+json" "application/nostr+json"}" "false"
+    with it "rejects a suffixed media type"
+      expect "${header_accepts_media_type "application/nostr+json-extra" "application/nostr+json"}" "false"

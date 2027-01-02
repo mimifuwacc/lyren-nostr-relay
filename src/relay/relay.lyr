@@ -2,7 +2,7 @@
 let env.package.src.nostr.protocol.(websocket_accept_digest, websocket_key_is_valid)
 let env.package.src.relay.bus.(register, run, unregister)
 let env.package.src.relay.websocket_connection.(websocket_session_ready)
-let env.package.src.relay.http_headers.(ascii_lower_contains, ascii_lower_equal, header_has_token, header_value, request_header_read_size, request_line_is_http11)
+let env.package.src.relay.http_headers.(ascii_lower_equal, header_accepts_media_type, header_has_token, header_value, request_header_read_size, request_line_is_http11)
 let env.package.src.relay.info.(relay_information)
 let env.package.src.relay.websocket_output.(finish_response, respond)
 
@@ -133,7 +133,7 @@ let route :
           string.view "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         )
       | none -> match header_value request "accept" with
-        | some accept -> match ascii_lower_contains (string.view accept) "application/nostr+json" with
+        | some accept -> match header_accepts_media_type (string.view accept) "application/nostr+json" with
           | true ->
             respond peer (
               string.view

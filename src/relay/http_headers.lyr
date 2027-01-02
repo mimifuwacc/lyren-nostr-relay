@@ -66,10 +66,34 @@ let {pub} ascii_lower_equal : str -> str -> bool / alloc, fail oom :=
     | lowered when lowered = wanted -> true
     | _ -> false
 
-let {pub} ascii_lower_contains : str -> str -> bool / alloc, fail oom :=
-  | value wanted -> match first (str.bytes wanted) (str.bytes (string.view (lower value))) with
-    | found _ -> true
-    | _ -> false
+// Match a media type in an Accept list, ignoring parameters on each item.
+let {pub} header_accepts_media_type : str -> str -> bool / alloc, fail oom, diverge :=
+  | value wanted -> accept_media_type_at (str.bytes value) wanted 0
+
+let accept_media_type_at : bytes -> str -> u32 -> bool / alloc, fail oom, diverge :=
+  | data wanted at when at < slice.len data -> (
+    let remaining := slice.drop at data;
+    let item_length := match first (str.bytes ",") remaining with
+      | found length -> length
+      | _ -> slice.len remaining;
+    let item := take item_length remaining;
+    let media_length := match first (str.bytes ";") item with
+      | found length -> length
+      | _ -> slice.len item;
+    let start := skip_leading_ows item 0 media_length;
+    let stop := skip_trailing_ows item media_length start;
+    match str.from_utf8 (take (stop - start) (drop start item)) with
+      | ok media_type -> match ascii_lower_equal media_type wanted with
+        | true -> true
+        | false -> next_accept_media_type data wanted at item_length
+      | err _ -> next_accept_media_type data wanted at item_length
+  )
+  | _ _ _ -> false
+
+let next_accept_media_type : bytes -> str -> u32 -> u32 -> bool / alloc, fail oom, diverge :=
+  | data wanted at item_length when at + item_length < slice.len data ->
+    accept_media_type_at data wanted (at + item_length + 1)
+  | _ _ _ _ -> false
 
 let {pub} request_line_is_http11 : str -> bool :=
   | request -> match first (str.bytes "\r\n") (str.bytes request) with
