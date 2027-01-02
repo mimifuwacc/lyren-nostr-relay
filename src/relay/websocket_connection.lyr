@@ -30,7 +30,7 @@ let env.std.(
 )
 
 let {pub} websocket_action := (continue_reading : bool, graceful_close : bool)
-let writer_input := (peer : ref tcp.stream, receiver : line, room : provider)
+let writer_input := (peer : ref tcp.stream, receiver : line)
 
 let {pub} websocket_session :
   line -> ref tcp.stream ->
@@ -49,10 +49,9 @@ let {pub} websocket_session :
 let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
     result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing receiver -> with scope 1
-    let room := arena 1048576
-    let writer_room := arena 1048576
-    let input := writer_input (peer := peer, receiver := receiver, room := writer_room)
+    let input := writer_input (peer := peer, receiver := receiver)
     let writer := spawn (future (websocket_writer_start input))
+    let room := arena 1048576
     let frame := mut (vec.empty_in room ())
     let fragments := mut (vec.empty_in room ())
     let incoming := websocket_reader publisher peer outgoing room frame 0 fragments
@@ -71,7 +70,8 @@ let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
 
 let websocket_writer_start : writer_input -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | input -> match input with
-    | writer_input (peer := peer, receiver := receiver, room := room) -> (
+    | writer_input (peer := peer, receiver := receiver) -> (
+    let room := arena 1048576;
     let empty := vec.empty_in room ();
     let subscriptions := mut empty;
     websocket_writer peer receiver room subscriptions
