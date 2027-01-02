@@ -7,6 +7,10 @@ let env.package.src.relay.bus.(publish, register, run, unregister)
 let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload, encode_control_payload)
 let env.package.src.relay.http_headers.(ascii_lower_contains, ascii_lower_equal, header_has_token, header_value, request_line_is_http11)
 let env.package.src.relay.info.(relay_information)
+let env.package.src.relay.websocket_frames.(read_websocket_frame, websocket_message)
+let env.package.src.relay.websocket_output.(
+  finish_response, respond, send_control, send_eose, send_notice, send_ok, send_text, write_event_header,
+)
 
 let env.core.(
   array.(slice, vec),
@@ -38,7 +42,6 @@ let env.std.(
 let subscription := (id : string, filters : string)
 let worker_input := (publisher : line, listener : ref tcp.listener)
 let answer_context := (publisher : line, header_room : u32)
-let websocket_message := (opcode : u8, fin : bool, payload : string)
 let websocket_action := (continue_reading : bool, graceful_close : bool)
 
 let save_event : str -> result bool io_error / alloc, diverge, fail oom, fs.read, fs.write :=
@@ -392,118 +395,6 @@ let handle_writer_command : ref tcp.stream -> mut (vec subscription) -> str -> r
       | none -> send_notice peer "malformed CLOSE command"
     | _ -> send_notice peer "unsupported NIP-01 command"
 
-let read_websocket_frame : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame -> match receive_at_least peer frame 2 with
-    | 0 -> ok none
-    | _ -> process_websocket_frame peer frame
-
-let process_websocket_frame : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok none
-  | peer frame when 2 ≤ vec.len frame -> match frame[1] & 127 with
-    | 126 -> process_websocket_16 peer frame
-    | 127 -> process_websocket_64 peer frame
-    | length -> process_websocket_short peer frame length
-  | _ _ -> ok none
-
-let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | peer frame -> match receive_at_least peer frame 8 with
-    | _ when 8 ≤ vec.len frame -> (
-      let length := u32 frame[2] << 8 | u32 frame[3];
-      match length with
-        | _ when length < 126 -> ok none
-        | _ -> continue_websocket_command peer frame (8 + length) 8 (frame[0] & 15) (frame[0] & 128 > 0) frame[4] frame[5] frame[6] frame[7]
-    )
-    | _ -> ok none
-
-let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
-    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | peer frame when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
-    let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
-    match length with
-      | _ when 65536 ≤ length ∧ length ≤ 131058 -> continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) (frame[0] & 128 > 0) frame[10] frame[11] frame[12] frame[13]
-      | _ -> ok none
-  )
-  | _ _ -> ok none
-
-let process_websocket_short : ref tcp.stream -> mut (vec u8) -> u8 ->
-    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame length when 6 ≤ vec.len frame ->
-    continue_websocket_command peer frame (6 + u32 length) 6 (frame[0] & 15) (frame[0] & 128 > 0) frame[2] frame[3] frame[4] frame[5]
-  | _ _ _ -> ok none
-
-let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
-    result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame total start opcode fin k0 k1 k2 k3 -> receive_command peer frame total start opcode fin k0 k1 k2 k3
-
-let receive_at_least :
-  ref tcp.stream -> mut (vec u8) -> u32 ->
-    u32 / async, net, state, alloc, fail oom, diverge :=
-  | peer frame total when total ≤ vec.len frame -> 1
-  | peer frame total -> match tcp.read_into peer (total - vec.len frame) frame with
-    | err _ -> 0
-    | ok 0  -> 0
-    | ok _  -> receive_at_least peer frame total
-
-let receive_command :
-  ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
-    result (option websocket_message) io_error / async, net, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame total start opcode fin k0 k1 k2 k3 when total > 131072 -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3
-      when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3
-      when 1 ≤ vec.len frame ∧ frame[0] & 128 = 0 -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode > 10 ∨ (2 < opcode ∧ opcode < 8) -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode ≥ 8 ∧ fin = false -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode ≥ 8 ∧ total - start > 125 -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode = 8 ∧ total - start = 1 -> ok none
-  | peer frame total start opcode fin k0 k1 k2 k3 -> match reserve total frame with
-    | err _ -> ok none
-    | ok _  -> match receive_at_least peer frame total with
-      | 0 -> ok none
-      | _ when total ≤ vec.len frame -> (
-        let frame := unmask frame start (total - start) 0 k0 k1 k2 k3;
-        let payload := take (total - start) (drop start (vec.view frame));
-        match opcode with
-          | 0 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
-          | 1 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
-          | 2 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
-          | 8 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
-          | 9 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
-          | 10 -> ok (some (websocket_message (opcode := opcode, fin := fin, payload := encode_control_payload payload)))
-          | _ -> ok none
-      )
-      | _ -> ok none
-
-let unmask :
-  mut (vec u8) -> u32 -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 ->
-    mut (vec u8) / state, fail bounds :=
-  | frame _ left _ _ _ _ _ when left = 0 -> frame
-  | frame at left key k0 k1 k2 k3 when at < vec.len frame -> match key with
-    | 0 -> (
-      frame[at] := frame[at] ^ k0;
-      unmask frame (at + 1) (left - 1) (mod (key + 1) 4) k0 k1 k2 k3
-    )
-    | 1 -> (
-      frame[at] := frame[at] ^ k1;
-      unmask frame (at + 1) (left - 1) (mod (key + 1) 4) k0 k1 k2 k3
-    )
-    | 2 -> (
-      frame[at] := frame[at] ^ k2;
-      unmask frame (at + 1) (left - 1) (mod (key + 1) 4) k0 k1 k2 k3
-    )
-    | _ -> (
-      frame[at] := frame[at] ^ k3;
-      unmask frame (at + 1) (left - 1) (mod (key + 1) 4) k0 k1 k2 k3
-    )
-  | frame _ _ _ _ _ _ _ -> frame
-
 let handle_event :
   ref line -> provider -> line -> str ->
     result (
@@ -710,122 +601,3 @@ let send_event_line :
               | err e -> err e
               | ok _ -> tcp.write peer suffix
   )
-
-let write_event_header :
-  ref tcp.stream -> u8 -> u32 -> result () io_error / async, net, alloc, diverge :=
-  | peer opcode length -> (
-    let room := arena 10;
-    let header := mut (vec.empty_in room ());
-    let _ := vec.push opcode header;
-    match length with
-      | _ when length ≤ 125 -> (
-        let _ := vec.push (u8 length) header;
-        tcp.write peer (vec.view header)
-      )
-      | _ when length ≤ 65535 -> (
-        let _ := vec.push (u8 126) header;
-        let _ := vec.push (u8 (length >> 8 & 255)) header;
-        let _ := vec.push (u8 (length & 255)) header;
-        tcp.write peer (vec.view header)
-      )
-      | _ -> (
-        let _ := vec.push (u8 127) header;
-        let _ := vec.push (u8 0) header;
-        let _ := vec.push (u8 0) header;
-        let _ := vec.push (u8 0) header;
-        let _ := vec.push (u8 0) header;
-        let _ := vec.push (u8 (length >> 24 & 255)) header;
-        let _ := vec.push (u8 (length >> 16 & 255)) header;
-        let _ := vec.push (u8 (length >> 8 & 255)) header;
-        let _ := vec.push (u8 (length & 255)) header;
-        tcp.write peer (vec.view header)
-      )
-  )
-
-let send_control : ref tcp.stream -> u8 -> bytes -> result () io_error / async, net, alloc, diverge :=
-  | peer opcode payload -> (
-    let length := slice.len payload;
-    match write_event_header peer opcode length with
-      | err e -> err e
-      | ok _  -> tcp.write peer payload
-  )
-
-let send_eose :
-  ref tcp.stream -> ref string ->
-    result () io_error / async, net, alloc, diverge :=
-  | peer subscription -> (
-    let prefix := str.bytes "[\"EOSE\",";
-    let suffix := str.bytes "]";
-    let length := slice.len prefix + str.len (string.view subscription) + slice.len suffix;
-    match write_event_header peer 129 length with
-      | err e -> err e
-      | ok _ -> match tcp.write peer prefix with
-        | err e -> err e
-        | ok _ -> match tcp.write peer (str.bytes (string.view subscription)) with
-          | err e -> err e
-          | ok _ -> tcp.write peer suffix
-  )
-
-let send_ok :
-  ref tcp.stream -> bytes -> bool -> str ->
-    result () io_error / async, net, alloc, diverge :=
-  | peer id accepted reason -> (
-    let prefix := str.bytes "[\"OK\",\"";
-    let status := match accepted with
-      | true -> str.bytes "true,\""
-      | false -> str.bytes "false,\"";
-    let suffix := str.bytes "\"]";
-    let length := slice.len prefix + slice.len id + slice.len status + str.len reason + slice.len suffix;
-    match write_event_header peer 129 length with
-      | err e -> err e
-      | ok _ -> match tcp.write peer prefix with
-        | err e -> err e
-        | ok _ -> match tcp.write peer id with
-          | err e -> err e
-          | ok _ -> match tcp.write peer status with
-            | err e -> err e
-            | ok _ -> match tcp.write peer (str.bytes reason) with
-              | err e -> err e
-              | ok _ -> tcp.write peer suffix
-  )
-
-let send_notice :
-  ref tcp.stream -> string ->
-    result () io_error / async, net, alloc, fail oom, diverge :=
-  | peer text -> send_text peer "[\"NOTICE\",\"${text}\"]"
-
-let send_text :
-  ref tcp.stream -> string ->
-    result () io_error / async, net, alloc, diverge :=
-  | peer payload when str.len (string.view payload) ≤ 125   -> (
-    let room   := arena 2;
-    let header := mut (vec.empty_in room ());
-    let _      := vec.push (u8 129) header;
-    let _      := vec.push (u8 (str.len (string.view payload) & 127)) header;
-    match tcp.write peer (vec.view header) with
-      | err e -> err e
-      | ok _  -> tcp.write peer (str.bytes (string.view payload))
-  )
-  | peer payload when str.len (string.view payload) ≤ 65535 -> (
-    let length := str.len (string.view payload);
-    let room   := arena 4;
-    let header := mut (vec.empty_in room ());
-    let _      := vec.push (u8 129) header;
-    let _      := vec.push (u8 126) header;
-    let _      := vec.push (u8 (length >> 8 & 255)) header;
-    let _      := vec.push (u8 (length & 255)) header;
-    match tcp.write peer (vec.view header) with
-      | err e -> err e
-      | ok _  -> tcp.write peer (str.bytes (string.view payload))
-  )
-  | _ _ -> ok ()
-
-let finish_response : ref tcp.stream -> str -> u32 / async, net, diverge :=
-  | peer body -> match tcp.write peer (str.bytes body) with
-    | err _ -> 0
-    | ok _  -> 0
-
-let respond : ref tcp.stream -> str -> result () io_error / async, net, diverge :=
-  | peer body -> match tcp.write peer (str.bytes body) with
-    | err e -> err e
-    | ok _  -> ok ()

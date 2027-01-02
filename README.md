@@ -9,6 +9,8 @@ A Nostr relay implemented in Lyren.
 - `src/relay/http_headers.lyr` reads HTTP headers without case-sensitive field-name assumptions.
 - `src/relay/info.lyr` defines the NIP-11 relay information document.
 - `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
+- `src/relay/websocket_frames.lyr` reads and validates masked client frames.
+- `src/relay/websocket_output.lyr` writes HTTP responses and WebSocket frames.
 - `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
