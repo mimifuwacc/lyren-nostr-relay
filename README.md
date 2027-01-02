@@ -17,6 +17,7 @@ A Nostr relay implemented in Lyren.
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
 - `tests/protocol.lyr` checks malformed event rejection and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
+- `tests/http_headers.lyr` checks bounded HTTP header reads.
 - `.config.lyr` declares the package graph.
 
 ## Build and run
@@ -39,8 +40,10 @@ Malformed JSONL records are skipped when the log is read.
 
 ## Protocol support
 
-The server serves NIP-11 relay information with its project homepage, supported
-NIPs, and the enforced message and subscription ID limits. It responds to CORS preflight
+The server reads at most 8 KiB of HTTP request headers and returns `431` when
+the header terminator does not arrive within that limit. It serves NIP-11 relay
+information with its project homepage, supported NIPs, and the enforced message
+and subscription ID limits. It responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
 and `CLOSE` messages. It validates that `Sec-WebSocket-Key` decodes to the
 required 16-byte nonce. It checks event IDs against the canonical NIP-01

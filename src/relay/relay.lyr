@@ -5,7 +5,7 @@ let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filt
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
 let env.package.src.relay.bus.(publish, register, run, unregister)
 let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload, encode_control_payload)
-let env.package.src.relay.http_headers.(ascii_lower_contains, ascii_lower_equal, header_has_token, header_value, request_line_is_http11)
+let env.package.src.relay.http_headers.(ascii_lower_contains, ascii_lower_equal, header_has_token, header_value, request_header_read_size, request_line_is_http11)
 let env.package.src.relay.info.(relay_information)
 let env.package.src.relay.websocket_frames.(read_websocket_frame, websocket_message)
 let env.package.src.relay.websocket_output.(
@@ -121,6 +121,9 @@ let answer :
     let request := mut (vec.empty_in room ());
     match read_headers peer request with
       | 0 -> 0
+      | 2 -> finish_response
+        peer
+        "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
       | _ -> match str.from_utf8 (vec.view request) with
         | err _   ->
           finish_response
@@ -135,10 +138,12 @@ let read_headers :
   ref tcp.stream -> mut (vec u8) -> u32 / async, net, state, alloc, fail oom, diverge :=
   | peer data -> match first (str.bytes "\r\n\r\n") (vec.view data) with
     | found _ -> 1
-    | _ -> match tcp.read_into peer 4096 data with
-      | err _ -> 0
-      | ok 0  -> 0
-      | ok _  -> read_headers peer data
+    | _ -> match request_header_read_size (vec.len data) with
+      | 0 -> 2
+      | count -> match tcp.read_into peer count data with
+        | err _ -> 0
+        | ok 0  -> 0
+        | ok _  -> read_headers peer data
 
 let route :
   line -> ref tcp.stream -> str ->

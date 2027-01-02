@@ -36,5 +36,6 @@ let filter_vectors := suite (name := "filter_vectors", source := "tests/filters.
 let command_vectors := suite (name := "command_vectors", source := "tests/commands.lyr", deps := [commands])
 let websocket_payload_vectors := suite (name := "websocket_payload_vectors", source := "tests/websocket_payload.lyr", deps := [websocket_payload])
 let relay_info_vectors := suite (name := "relay_info_vectors", source := "tests/relay_info.lyr", deps := [relay_info])
+let http_header_vectors := suite (name := "http_header_vectors", source := "tests/http_headers.lyr", deps := [http_headers])
 
-let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, websocket_output, http_headers, relay_info, relay, crypto_vectors, protocol_vectors, storage_vectors, filter_vectors, command_vectors, websocket_payload_vectors, relay_info_vectors], dialect := full)
+let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, websocket_output, http_headers, relay_info, relay, crypto_vectors, protocol_vectors, storage_vectors, filter_vectors, command_vectors, websocket_payload_vectors, relay_info_vectors, http_header_vectors], dialect := full)

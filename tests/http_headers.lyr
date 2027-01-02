@@ -1,0 +1,14 @@
+// Header reads stay within the relay's fixed 8 KiB request limit.
+let env.package.src.relay.http_headers.(request_header_read_size)
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "reads the first header chunk"
+      expect "${request_header_read_size 0}" "4096"
+    with it "reads the second full header chunk"
+      expect "${request_header_read_size 4096}" "4096"
+    with it "reads only the remaining bytes at the limit"
+      expect "${request_header_read_size 8191}" "1"
+    with it "stops reads at the header limit"
+      expect "${request_header_read_size 8192}" "0"
