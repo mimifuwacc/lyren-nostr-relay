@@ -1,0 +1,2 @@
+pour_peer 9 2 = ok (bytes "\x81\xfe")
+pour_peer 9 6 = ok (bytes "\x00\x7d\x01\x02\x03\x04")

@@ -54,6 +54,8 @@ These host replays exercise a short masked frame arriving in separate reads, a v
 64-bit length header reaching its payload read, an oversized 64-bit length returning
 Close status 1009, an 18-byte masked payload spanning four-byte unmask batches plus a
 tail, and a WebSocket frame split between the HTTP Upgrade read and later TCP reads.
+The non-minimal 16-bit payload length encoding, unmasked frames, and nonzero RSV
+bits are rejected with Close status 1002.
 
 ```sh
 lyr exec --dialect full --host tests/replays/websocket_short_frame.run tests/replays/websocket_short_frame.lyr
@@ -61,6 +63,8 @@ lyr exec --dialect full --host tests/replays/websocket_64bit_header.run tests/re
 lyr exec --dialect full --host tests/replays/websocket_oversized_64bit_header.run tests/replays/websocket_oversized_64bit_header.lyr
 lyr exec --dialect full --host tests/replays/websocket_mask_batches.run tests/replays/websocket_mask_batches.lyr
 lyr exec --dialect full --host tests/replays/websocket_buffered_upgrade.run tests/replays/websocket_buffered_upgrade.lyr
+lyr exec --dialect full --host tests/replays/websocket_nonminimal_length.run tests/replays/websocket_nonminimal_length.lyr
+lyr exec --dialect full --host tests/replays/websocket_protocol_errors.run tests/replays/websocket_protocol_errors.lyr
 ```
 
 ## Protocol support
