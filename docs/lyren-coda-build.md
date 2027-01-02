@@ -1,6 +1,6 @@
 # Lyren Coda build investigation
 
-The ten declared test suites pass (129 cases), and the project-wide `lyr check`
+The ten declared test suites pass (133 cases), and the project-wide `lyr check`
 completes without warnings. With the current pinned Lyren snapshot, the x64
 Linux Coda build fails with `unsupported expression` in the WebSocket session
 dependency path. The default Apple Silicon package build reports
@@ -43,12 +43,16 @@ without subscriptions, and the bus graph without protocol build. A scoped
 worker calling `tcp.write` and one calling `fs.read_to_string` build on their
 own. This is a compact reproduction of an interaction between an imported
 effectful graph and scoped async code, but it does not identify the unsupported
-source expression or establish a connection to Lyren issue #9277. Inlining the
-event-ingest definitions into the same source unit as the scoped constant also
-fails with `unsupported expression`, so changing only the module boundary does
-not avoid the failure. Scoped probes that import protocol, storage, filters,
-commands, bus, WebSocket output, subscriptions, deletion, or the event log
-individually all build; the failure appears when the event-ingest module's
+source expression. Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277)
+now records the Coda worker limitation for tasks that log or make host requests
+as pending coverage. The relay reproduction combines scoped async work with
+network and filesystem operations in its dependency graph, so that limitation
+is relevant evidence, but the probe does not prove it is the exact cause.
+Inlining the event-ingest definitions into the same source unit as the scoped
+constant also fails with `unsupported expression`, so changing only the module
+boundary does not avoid the failure. Scoped probes that import protocol, storage,
+filters, commands, bus, WebSocket output, subscriptions, deletion, or the event
+log individually all build; the failure appears when the event-ingest module's
 combined dependency graph is present.
 
 The full relay has the same failure:
