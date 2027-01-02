@@ -32,3 +32,17 @@ lyr build --target x64_linux --dialect full src/relay/relay.lyr
 The diagnostic offset can move as source declarations change, so the stable
 reproducer is the paired probe result rather than its numeric offset. No
 upstream Lyren issue has been filed from this workspace.
+
+## Interpreter limit
+
+The interpreter cannot currently provide an end-to-end fallback for the relay.
+This command stops while parsing the relay's imported dependency graph:
+
+```sh
+lyr exec --dialect full --interpret src/relay/relay.lyr
+```
+
+It reports `N22 The parser reads at most 81,920 tokens`, pointing into the
+`env.core` imports in `src/relay/relay.lyr`. This is separate from the Linux
+Coda generation failure above. Neither path has yet produced a relay binary
+that can be exercised over a real WebSocket connection.
