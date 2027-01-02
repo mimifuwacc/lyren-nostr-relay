@@ -20,16 +20,13 @@ let env.core.(
 )
 let env.std.(
   channel.(close, held, line, pair, receive, send),
-  encoding.json, encoding.json.(json, problem),
-  list, list.(cons, list, nil, reverse),
-  fs,
-  host.(finished, io_error, missing),
+  encoding.json.(problem),
+  host.(io_error),
   net.tcp, slice,
   slice.(drop, take),
-  text.(cut),
   text.rules.substrings.(first, found),
   vec,
-  vec.(at, push, remove, reserve, truncate),
+  vec.(view),
 )
 
 let worker_input := (publisher : line, listener : ref tcp.listener)
@@ -95,7 +92,7 @@ let answer :
       | 2 -> finish_response
         peer
         "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-      | _ -> match str.from_utf8 (vec.view request) with
+      | _ -> match str.from_utf8 (view request) with
         | err _   ->
           finish_response
             peer
@@ -107,7 +104,7 @@ let answer :
 
 let read_headers :
   ref tcp.stream -> mut (vec u8) -> u32 / async, net, state, alloc, fail oom, diverge :=
-  | peer data -> match first (str.bytes "\r\n\r\n") (vec.view data) with
+  | peer data -> match first (str.bytes "\r\n\r\n") (view data) with
     | found _ -> 1
     | _ -> match request_header_read_size (vec.len data) with
       | 0 -> 2

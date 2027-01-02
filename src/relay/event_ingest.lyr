@@ -14,24 +14,24 @@ let env.core.(
   task.(async),
   text.(bytes, str, string),
 )
+let env.std.fs.(append_text, create_dir_all, read_to_string)
 let env.std.(
   channel.(line, send),
-  fs,
   host.(io_error, missing),
   encoding.json.(problem),
   text.rules.substrings.(first, found),
 )
 
 let {pub} load_events : () -> result string io_error / alloc, fail oom, fs.read :=
-  | () -> match fs.read_to_string ".data/relay-events.jsonl" with
+  | () -> match read_to_string ".data/relay-events.jsonl" with
     | err missing -> ok (string.copy "")
     | err cause -> err cause
     | ok data -> ok data
 
 let save_event : str -> result bool io_error / alloc, diverge, fail oom, fs.read, fs.write :=
-  | raw -> match fs.create_dir_all ".data" with
+  | raw -> match create_dir_all ".data" with
     | err cause -> err cause
-    | ok _ -> match fs.read_to_string ".data/relay-events.jsonl" with
+    | ok _ -> match read_to_string ".data/relay-events.jsonl" with
       | ok stored -> match event_is_duplicate stored raw with
         | true -> ok false
         | false -> append_event_record raw
@@ -39,7 +39,7 @@ let save_event : str -> result bool io_error / alloc, diverge, fail oom, fs.read
       | err cause -> err cause
 
 let append_event_record : str -> result bool io_error / alloc, fail oom, fs.write :=
-  | raw -> match fs.append_text ".data/relay-events.jsonl" "${raw}\n" with
+  | raw -> match append_text ".data/relay-events.jsonl" "${raw}\n" with
     | err cause -> err cause
     | ok _ -> ok true
 

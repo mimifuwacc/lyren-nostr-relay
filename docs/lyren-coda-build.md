@@ -39,7 +39,7 @@ The interpreter cannot currently provide an end-to-end fallback for the relay.
 This command stops while parsing the relay's imported dependency graph:
 
 ```sh
-lyr exec --dialect full --interpret src/relay/relay.lyr
+lyr run --interpret src/relay/relay.lyr
 ```
 
 It reports `N22 The parser reads at most 81,920 tokens`, pointing into the

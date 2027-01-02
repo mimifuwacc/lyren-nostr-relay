@@ -19,7 +19,6 @@ let env.core.(
 )
 let env.std.(
   encoding.json, encoding.json.(json, problem),
-  fs,
   host.(io_error),
   list.(cons, list, nil),
   net.tcp,
