@@ -6,20 +6,37 @@ let env.std.(slice, slice.(take), text.rules.substrings.(first, found))
 
 let {pub} websocket_request_is_valid : str -> bool / alloc, fail oom, diverge :=
   | request -> match (
-    first (str.bytes "GET ") (str.bytes request),
-    request_line_is_http11 request,
+    valid_get_request_line request,
     header_value request "host",
     header_count request "host",
     header_value request "upgrade",
     header_value request "connection",
     header_value request "sec-websocket-version",
+    header_count request "sec-websocket-version",
     header_value request "sec-websocket-key",
     header_count request "sec-websocket-key"
   ) with
-    | (found 0, true, some host, 1, some upgrade, some connection, some version, some key, 1) ->
+    | (true, some host, 1, some upgrade, some connection, some version, 1, some key, 1) ->
       0 < str.len (string.view host)
         ∧ header_has_token (string.view upgrade) "websocket"
         ∧ header_has_token (string.view connection) "upgrade"
         ∧ ascii_lower_equal (string.view version) "13"
         ∧ websocket_key_is_valid (string.view key)
     | _ -> false
+
+let valid_get_request_line : str -> bool :=
+  | request -> match (
+    first (str.bytes "GET ") (str.bytes request),
+    first (str.bytes "\r\n") (str.bytes request),
+    request_line_is_http11 request
+  ) with
+    | (found 0, found line_length, true) when 13 < line_length ->
+      request_target_is_valid (str.bytes request) 4 (line_length - 9)
+    | _ -> false
+
+let request_target_is_valid : bytes -> u32 -> u32 -> bool :=
+  | data at end when at = end -> true
+  | data at end when at < end ∧ end ≤ slice.len data -> match data[at] with
+    | byte when byte < 33 ∨ byte > 126 -> false
+    | _ -> request_target_is_valid data (at + 1) end
+  | _ _ _ -> false

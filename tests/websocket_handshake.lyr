@@ -17,6 +17,16 @@ let main :=
       expect "${websocket_request_is_valid invalid_key_handshake}" "false"
     with it "rejects a non-WebSocket upgrade token"
       expect "${websocket_request_is_valid invalid_upgrade_handshake}" "false"
+    with it "rejects an empty request target"
+      expect "${websocket_request_is_valid empty_target_handshake}" "false"
+    with it "rejects whitespace inside the request target"
+      expect "${websocket_request_is_valid whitespace_target_handshake}" "false"
+    with it "rejects control bytes inside the request target"
+      expect "${websocket_request_is_valid control_target_handshake}" "false"
+    with it "requires the GET method"
+      expect "${websocket_request_is_valid non_get_handshake}" "false"
+    with it "rejects duplicate WebSocket version fields"
+      expect "${websocket_request_is_valid duplicate_version_handshake}" "false"
 
 let valid_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
 
@@ -29,3 +39,13 @@ let missing_key_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: 
 let invalid_key_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ\r\n\r\n"
 
 let invalid_upgrade_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: h2c\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let empty_target_handshake := "GET  HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let whitespace_target_handshake := "GET /bad target HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let duplicate_version_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Version: 12\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let control_target_handshake := "GET /bad\u{0}target HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let non_get_handshake := "POST / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
