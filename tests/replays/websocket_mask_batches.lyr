@@ -1,0 +1,13 @@
+let env.package.src.relay.websocket_frames.(read_websocket_frame)
+let env.core.(array.(vec), bool.(true), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), mem.(arena, mut, ref), num.(u8, u32), option.(none, some), result.(err, ok), text.(str, string))
+let env.std.net.tcp
+
+let main :=
+  | () -> (
+    let peer := tcp.connected 5;
+    let room := arena 128;
+    let frame := mut (vec.empty_in room ());
+    match read_websocket_frame (ref peer) frame with
+      | ok (some message) when message.opcode = 2 ∧ message.fin = true ∧ string.view message.payload = "000000000000000000000000000000000000" -> 0
+      | _ -> 1
+  )
