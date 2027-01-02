@@ -92,8 +92,21 @@ three Nostr providers plus `std.channel.pair` and returns `0`. It fails with
 and returns `0`, but omits `std.channel.pair`; it builds through Coda. Controls
 with any two of the three Nostr provider imports plus `std.channel.pair` also
 build through Coda. This isolates a provider-graph interaction between all
-three Nostr imports and the channel-pair import. It does not identify a single
-source expression.
+three Nostr imports and the channel-pair import.
+
+To identify the source unit, a scratch copy of the pinned Lyren compiler was
+instrumented to include the current unit path in the separate-compilation
+error. The failing probe then named Lyren's `std/channel.lyr`. This is a
+compiler diagnostic change in `.context/tmp`, not a project source change.
+The unit contains `pair`, whose body calls the private `pair_peers` provider.
+Replacing that body with `err (named 0)` makes the probe build. Putting a call
+to `pair_peers ()` back into the body makes it fail again, both when matching
+its result and when binding the result before returning the same error. These
+controlled changes tie this reproducer to the `pair_peers ()` call path in
+`std/channel.lyr`. They do not prove which internal Coda lowering operation
+rejects it: `@1518` and the offsets from modified bodies are compiler-internal
+diagnostic identifiers, not reliable source locations. The exact unsupported
+expression is still unknown.
 
 A scratch package was used to test source-level candidates. Replacing the
 protocol module with a minimal `event_id` stub removes the failure. In a
