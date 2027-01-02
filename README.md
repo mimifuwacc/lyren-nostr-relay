@@ -130,17 +130,17 @@ stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 All eleven declared suites pass (152 cases), and the project-wide `lyr check`
 completes without warnings using the pinned Lyren snapshot. A minimal TCP
 listener builds for x64 Linux, but the full relay does not. Instrumented Coda
-probes identify the failing path: a minimal root-level `pair ()` call, with
-the protocol, filters, and storage providers imported, reaches the standard
-channel's `pair_peers` lowering and is rejected because the Coda frame lacks
-the `line_reserved` capability. In the pinned compiler, `clock_find` records
-that capability during linked program scanning; the channel provider is a
-non-root separate object, where that scan is skipped. If the missing
-capability check is bypassed, Coda then rejects the object's nonzero fixed
-frame storage. The full relay's `@2446` offset does not identify which of its
-two `pair ()` call sites is being lowered. Moving a pair wrapper into the
-root source still fails once the Nostr providers make that root a separate
-object.
+probes identify the failing path: merely importing `std.channel.pair` beside
+the protocol, filters, and storage providers makes Coda lower the standard
+channel's `pair_peers ()` operation, even when the root `main` only returns
+`0`. The Coda frame lacks the `line_reserved` capability. In the pinned
+compiler, `clock_find` records that capability during linked program
+scanning; the channel provider is a non-root separate object, where that scan
+is skipped. If the missing capability check is bypassed, Coda then rejects
+the object's nonzero fixed frame storage. The full relay's `@2446` offset
+does not identify either of its two consumer `pair ()` call sites. Moving a
+pair wrapper into the root source still fails once the Nostr providers make
+that root a separate object.
 The native Apple Silicon Coda target reports `unsupported effects`, and the
 interpreter stops at the standard library's 81,920-token parser limit. The
 generator fallback also refuses the package graph because it requires one

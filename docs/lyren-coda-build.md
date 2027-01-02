@@ -117,16 +117,16 @@ having been recorded. The original `@1518` happens to point into the `line`
 result type in `std/channel.lyr`; it is not the Coda source call site and is
 not a meaningful expression identifier.
 
-This identifies the minimal Lyren source expression that exercises the
-refusal: calling `pair ()` from a root that imports the protocol, filters, and
-storage providers (`coda_nostr_channel_pair_call_graph.lyr`). The standard
-library's `pair` body calls `pair_peers ()`, which reaches the tagged Coda
-branch above. The same call without those three provider groups builds, and
-the three imports without calling `pair` build. In the full relay, `pair ()`
-appears at the startup path and in `upgrade`; the `@2446` offset does not
-distinguish which call is being lowered. The source expression is identified:
-`pair_peers ()` in the standard library's `pair` body
-(`std/next/channel.lyr`), reached by each relay `pair ()` call. The reason
+The import-only probe `coda_nostr_channel_pair_graph.lyr` fails even though
+its `main` only returns `0`; the control with the same three Nostr imports but
+without `std.channel.pair` builds. Therefore a consumer call to `pair ()` is
+not required to trigger the refusal. Importing the channel provider causes
+its `pair` body to be compiled, and the exact Lyren source expression at the
+tagged Coda refusal is `pair_peers ()` in `std/next/channel.lyr`. A separate
+probe that calls `pair ()` fails at the same Coda call site. The full relay
+also calls `pair ()` at startup and in `upgrade`, but `@2446` does not
+identify either consumer call; it points into the provider compilation's
+diagnostic offset. The reason
 `line_reserved` is missing is also identified in the pinned compiler source:
 `clock_find` records that capability while scanning linked program operations
 in `links.lyr`, but `links_asked` is false for a non-root separate object. The
