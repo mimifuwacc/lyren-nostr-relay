@@ -1,12 +1,38 @@
 // Validate the advertised NIP-11 relay metadata.
 let env.package.src.relay.info.(relay_information)
-let env.core.(bool.(bool, decide_bool), text.(str, string))
-let env.std.testing.(expect, it, suite)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), num.(i64), option.(some), text.(str, string))
+let env.std.(encoding.json, encoding.json.(items, json, member, members, parse, problem, text, whole), list.(cons, nil), testing.(expect, it, suite))
 
 let main :=
   | () -> with suite
     with it "advertises a project URL, implemented NIPs and enforced limits"
       expect "${relay_info_is_valid ()}" "true"
 
-let relay_info_is_valid : () -> bool :=
-  | () -> decide_bool (relay_information = string.view "{\"name\":\"lyren-nostr-relay\",\"description\":\"Nostr relay written in Lyren\",\"supported_nips\":[1,9,11],\"software\":\"https://github.com/mimifuwacc/lyren-nostr-relay\",\"version\":\"0.1.0\",\"limitation\":{\"max_message_length\":131072,\"max_subid_length\":64}}")
+let relay_info_is_valid : () -> bool / alloc, fail oom, fail problem :=
+  | () -> (
+    let document := json.parse (string.view (ref (string.copy relay_information)));
+    relay_info_has_text_field "name" "lyren-nostr-relay" document
+      ∧ relay_info_has_text_field "software" "https://github.com/mimifuwacc/lyren-nostr-relay" document
+      ∧ relay_info_has_supported_nips document
+      ∧ relay_info_has_enforced_limits document
+  )
+
+let relay_info_has_text_field : str -> str -> ref json -> bool :=
+  | field expected document -> match json.member field document with
+    | some (json.text value) -> decide_bool (string.view value = expected)
+    | _ -> false
+
+let relay_info_has_supported_nips : ref json -> bool :=
+  | document -> match json.member "supported_nips" document with
+    | some (json.items (cons (json.whole 1, cons (json.whole 9, cons (json.whole 11, nil))))) -> true
+    | _ -> false
+
+let relay_info_has_enforced_limits : ref json -> bool :=
+  | document -> match json.member "limitation" document with
+    | some limits -> match (
+      json.member "max_message_length" (ref limits),
+      json.member "max_subid_length" (ref limits)
+    ) with
+      | (some (json.whole 131072), some (json.whole 64)) -> true
+      | _ -> false
+    | _ -> false
