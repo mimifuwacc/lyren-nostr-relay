@@ -1,0 +1,12 @@
+// Minimal repro: calling event ingestion fails without a scoped worker too.
+let env.package.src.relay.event_ingest.(handle_event_line)
+let env.core.(effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), mem.(alloc, ref), result.(err, ok, result), task.(async), text.(str))
+let env.std.(channel.(line, pair), encoding.json.(problem), host.(io_error), net.tcp, fs.(append_text, read_to_string))
+
+let session : ref line -> line -> str -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | outgoing publisher raw -> handle_event_line outgoing publisher raw
+
+let main : () -> result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
+  | () -> match pair () with
+    | err cause -> err cause
+    | ok (publisher, outgoing) -> session (ref outgoing) publisher "{}"

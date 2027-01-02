@@ -1,0 +1,8 @@
+// Control probe: creating and matching channel ends builds without event ingestion.
+let env.core.result.(err, ok, result)
+let env.std.(channel.(line, pair), host.(io_error))
+
+let main : () -> result () io_error / net :=
+  | () -> match pair () with
+    | err cause -> err cause
+    | ok _ -> ok ()

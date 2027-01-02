@@ -2,8 +2,8 @@
 
 The eleven declared test suites pass (152 cases), and the project-wide `lyr check`
 completes without warnings. With the current pinned Lyren snapshot, the x64
-Linux Coda build fails with `unsupported expression` in the WebSocket session
-dependency path. The default Apple Silicon package build reports
+Linux Coda build fails with `unsupported expression` when compiling an
+`event_ingest.handle_event_line` call in the WebSocket session path. The default Apple Silicon package build reports
 `unsupported effects`. Diagnostic offsets change between Lyren snapshots, so
 this note records failure classes and probe results rather than treating
 offsets as stable identifiers.
@@ -27,64 +27,40 @@ lyr build --target x64_linux --dialect full probes/coda_scope_with_event_ingest_
 lyr build --target x64_linux --dialect full probes/coda_scope_without_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_without_scope.lyr
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_only.lyr
+lyr build --target x64_linux --dialect full probes/coda_channel_pair_control.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_event_ingest_only.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protocol.lyr
+lyr check probes/coda_call_event_ingest.lyr probes/coda_scope_calls_event_ingest.lyr
+lyr build --target x64_linux --dialect full probes/coda_call_event_ingest.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_calls_event_ingest.lyr
 ```
 
-On the current pinned toolchain, these eleven probes produce eight successful
-builds and three failures:
+On the pinned Lyren commit, all eleven dependency-only controls now build,
+including three that failed on an earlier snapshot. Importing the same modules
+without calling event ingestion also builds. The two new call probes pass
+`lyr check` but fail Coda compilation with the same diagnostic:
 
-| Result | Probe |
-| --- | --- |
-| Pass | `coda_event_ingest_graph_without_scope.lyr` |
-| Pass | `coda_event_ingest_only.lyr` |
-| Pass | `coda_import_without_scope.lyr` |
-| Pass | `coda_scope_bus_without_protocol.lyr` |
-| Fail | `coda_scope_event_ingest_only.lyr` |
-| Fail | `coda_scope_with_bus_graph.lyr` |
-| Fail | `coda_scope_with_event_ingest_graph.lyr` |
-| Pass | `coda_scope_with_local_subscription_type.lyr` |
-| Pass | `coda_scope_with_subscriptions.lyr` |
-| Pass | `coda_scope_without_event_ingest_graph.lyr` |
-| Pass | `coda_scope_without_subscriptions.lyr` |
+```text
+lyr: Separate compilation failed in next_coda: unsupported expression@2446
+```
 
-All three failures report `unsupported expression`; their numeric offsets vary.
-After moving event log reads out of the event-ingest module, the scoped
-subscriptions probe now builds, as do the plain scoped control, the same record
-type defined locally, and the import-only control. This removes one previously
-failing dependency combination.
+The only difference between the two call probes is whether the call runs under
+`with scope 1`. Both fail identically, so the current reproduction does not
+depend on a scoped worker. The failure is reached when Coda compiles a call to
+`event_ingest.handle_event_line`; importing that function without calling it is
+not sufficient to reproduce it. A control that creates a channel pair and
+returns without calling the handler builds. The diagnostic offset is an
+internal compiler location and should not be treated as a stable source line.
 
-The smallest current failing control is
-`probes/coda_scope_event_ingest_only.lyr`: it imports
-`event_ingest.handle_event_line`, then its scoped function returns the constant
-`7` without calling that import. Coda reports `unsupported expression`. The
-matching `probes/coda_event_ingest_only.lyr` imports the same function without
-a scope and builds. The scope plus the full event-ingest graph and the scope
-plus the broad bus graph also fail. The scope plus subscriptions, the scope
-without subscriptions, and the bus graph without protocol build. A scoped
-worker calling `tcp.write` and one calling `fs.read_to_string` build on their
-own. This is a compact reproduction of an interaction between an imported
-effectful graph and scoped async code, but it does not identify the unsupported
-source expression. Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277)
-was closed as completed on 2027-01-01, and the pinned Lyren snapshot now says
-that tasks under a handler around a scope stay on the handler's worker. The
-relay still fails against that snapshot, so this related concurrency behavior
-does not establish the cause of the unsupported expression. No issue has been
-filed from this relay workspace.
-Inlining the event-ingest definitions into the same source unit as the scoped
-constant also fails with `unsupported expression`. A separate scope-runner
-module with a pure callback did build when its caller imported the event-ingest
-graph, but that callback only returned `7`; it did not call event ingestion. A
-session callback that itself calls `spawn` cannot simply be passed through such
-a runner: Lyren rejects it with `next_split: a function spawns for its caller`,
-so the `spawn` site must remain lexically under its scope. A second runner that
-kept `spawn` in the scoped module but accepted reader/writer callbacks produced
-N31 at the reader result and did not make the full relay build. These probes do
-not establish a working module-boundary fix. Scoped probes that import protocol,
-storage, filters, commands, bus, WebSocket output, subscriptions, deletion, or
-the event log individually all build; the failing combination still includes
-the event-ingest dependency graph and a scope.
+Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
+as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
+under a handler around a scope stay on the handler's worker. That concurrency
+change does not resolve this call-path failure. A separate scope-runner module
+with a pure callback built when its caller imported event ingestion, but the
+callback only returned `7`. Moving the real session callback into that runner
+was rejected with `next_split: a function spawns for its caller`, so it is not
+a valid workaround. No issue has been filed from this relay workspace.
 
 The full relay has the same failure:
 
@@ -92,19 +68,10 @@ The full relay has the same failure:
 lyr build --target x64_linux --dialect full src/relay/relay.lyr
 ```
 
-The diagnostic offset can move as source declarations change, so the stable
-reproducer is the paired probe result rather than its numeric offset. Further
-isolation shows that a copy of `websocket_connection.lyr` with its original
-`websocket_session_ready` body fails, while replacing that body's implementation
-with `ok ()` builds. Replacing the writer and reader implementations alone does
-not make the original session body build. Removing the WebSocket route and its
-imports from a copy of `relay.lyr` builds successfully. This places the failure
-in the scope/task structure of `websocket_session_ready`, but does not identify
-the exact unsupported node or prove a general Coda limitation.
-
-Simple controls for a one-child scope, a TCP write task, and a mutable vector
-that remains live across an await build independently. The failure therefore
-needs more than any one of those constructs by itself.
+Replacing `websocket_session_ready` with `ok ()` in a copy of the current
+connection source still fails, so the previous body-level isolation does not
+hold with the pinned toolchain. The paired event call probes are the current
+smallest reproducer.
 
 The relay's WebSocket opening-handshake validator now checks the `Host` value
 with Lyren's standard URL parser. Its focused suite covers malformed whitespace,
