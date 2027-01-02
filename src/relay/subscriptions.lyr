@@ -1,7 +1,7 @@
 // Per-connection NIP-01 subscriptions and historical/live event delivery.
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.nostr.storage.(event_lines_for_initial)
-let env.package.src.relay.commands.(command_name, subscription_id_is_valid)
+let env.package.src.relay.commands.(close_parts, command_name, request_parts, subscription_id_is_valid)
 let env.package.src.relay.event_ingest.(load_events)
 let env.package.src.relay.websocket_output.(send_eose, send_notice, send_text, write_event_header)
 
@@ -18,7 +18,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
-  encoding.json, encoding.json.(json, problem),
+  encoding.json.(problem),
   host.(io_error),
   list.(cons, list, nil),
   net.tcp,
@@ -36,7 +36,7 @@ let {pub} handle_writer_command : ref tcp.stream -> mut (vec subscription) -> st
   | peer subscriptions payload -> match command_name payload with
     | some name when string.view name = "REQ" -> handle_request peer subscriptions payload
     | some name when string.view name = "CLOSE" -> match close_parts payload with
-      | some id -> (remove_subscription subscriptions (string.view id); ok ())
+      | some (id, _) -> (remove_subscription subscriptions (string.view id); ok ())
       | none -> send_notice peer "malformed CLOSE command"
     | _ -> send_notice peer "unsupported NIP-01 command"
 
@@ -46,7 +46,7 @@ let handle_request :
     ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer subscriptions payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
-    | some (subscription, filters) -> match subscription_id_is_valid (string.view subscription) with
+    | some (subscription, raw_subscription, filters) -> match subscription_id_is_valid (string.view raw_subscription) with
       | false -> send_closed peer subscription "invalid: subscription id must be 1 to 64 characters"
       | true -> (
         remove_subscription subscriptions (string.view subscription);
@@ -126,23 +126,6 @@ let broadcast_live_event_at : ref tcp.stream -> mut (vec subscription) -> str ->
 
 let send_closed : ref tcp.stream -> ref string -> string -> result () io_error / async, net, alloc, fail oom, diverge :=
   | peer subscription reason -> send_text peer "[\"CLOSED\",${string.view subscription},\"${reason}\"]"
-
-let request_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
-  | payload -> (
-    let command := json.parse payload;
-    match command with
-      | json.items (cons (json.text "REQ", cons (json.text id, filters))) ->
-        some (json.encode (json.text id), json.encode (json.items filters))
-      | _ -> none
-  )
-
-let close_parts : str -> option string / alloc, fail oom, fail problem :=
-  | payload -> (
-    let command := json.parse payload;
-    match command with
-      | json.items (cons (json.text "CLOSE", cons (json.text id, nil))) when subscription_id_is_valid (string.view id) -> some (json.encode (json.text id))
-      | _ -> none
-  )
 
 let send_subscription_events :
   ref tcp.stream -> ref string -> list filter_state -> list string ->

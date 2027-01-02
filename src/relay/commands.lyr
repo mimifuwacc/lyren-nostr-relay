@@ -19,6 +19,33 @@ let {pub} subscription_id_is_valid : str -> bool :=
     | count when 0 < count ∧ count ≤ 64 -> true
     | _ -> false
 
+// Keep the decoded identifier for validation and matching, and its JSON token
+// for writing it back to the WebSocket without losing escaping.
+let {pub} request_parts : str -> option (string, string, string) / alloc, fail oom, fail problem :=
+  | payload -> (
+    let command := json.parse payload;
+    match command with
+      | json.items (cons (json.text "REQ", cons (json.text id, filters))) ->
+        let raw_id := string.copy (string.view id)
+        some (json.encode (json.text (string.copy (string.view raw_id))), raw_id, json.encode (json.items filters))
+      | _ -> none
+  )
+
+let {pub} close_parts : str -> option (string, string) / alloc, fail oom, fail problem :=
+  | payload -> (
+    let command := json.parse payload;
+    match command with
+      | json.items (cons (json.text "CLOSE", cons (json.text id, nil))) when subscription_id_is_valid (string.view id) ->
+        let raw_id := string.copy (string.view id)
+        some (json.encode (json.text (string.copy (string.view raw_id))), raw_id)
+      | _ -> none
+  )
+
+let {pub} request_id_is_valid : str -> bool / alloc, fail oom, fail problem :=
+  | payload -> match request_parts payload with
+    | some (_, id, _) -> subscription_id_is_valid (string.view id)
+    | _ -> false
+
 let count_utf8_characters : bytes -> u32 -> u32 -> u32 -> u32 :=
   | data at remaining count when remaining = 0 -> count
   | data at remaining count when at < slice.len data -> match data[at] & 192 with
