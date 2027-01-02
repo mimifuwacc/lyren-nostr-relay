@@ -1,0 +1,11 @@
+// Control probe: the same record type is local instead of imported from the relay graph.
+let env.core.(num.(u32), task.(async, scope), text.(string))
+
+let subscription := (id : string, filters : string)
+
+let session : () -> u32 / async :=
+  | () -> with scope 1
+    7
+
+let main : () -> u32 / async :=
+  | () -> session ()

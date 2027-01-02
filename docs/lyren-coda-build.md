@@ -13,6 +13,7 @@ Run these commands from the repository root in the Nix development shell:
 lyr check probes/coda_scope_with_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_without_subscriptions.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_with_local_subscription_type.lyr
 lyr build --target x64_linux --dialect full probes/coda_import_without_scope.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_without_event_ingest_graph.lyr
@@ -20,16 +21,17 @@ lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_witho
 lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
 ```
 
-The first command succeeds. The second currently fails in `next_coda` with
-`unsupported expression`. The third builds successfully. The failing probe
-imports the public `subscription` type from `src/relay/subscriptions.lyr` but
-does not use it; the function body only creates a scope and returns a number.
-This points to an interaction between that imported module and scoped async
-code in Coda generation. It does not yet establish whether the unsupported
+The checker succeeds. The first build fails in `next_coda` with
+`unsupported expression`; the plain scoped control builds successfully. The
+failing probe imports the public `subscription` type from
+`src/relay/subscriptions.lyr` but does not use it; the function body only
+creates a scope and returns a number. A scoped control that defines the same
+record type locally also builds, as does the import-only control. These results
+show that the failure needs the imported subscriptions dependency graph and a
+scoped async function in one unit. They do not establish whether the rejected
 expression is in the relay module, its generated dependency, or Coda itself.
-The import-only control also builds successfully. Together, the probes narrow
-the failure to the combination of the subscriptions dependency graph and a
-scoped async function in the same unit.
+On the current toolchain, the failing build reports offset `634`; offsets can
+move as sources change.
 
 The dependency graph control narrows this further. The probe importing the
 filters, storage, commands, event ingest, and WebSocket output dependencies
