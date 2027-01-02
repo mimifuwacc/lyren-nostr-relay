@@ -129,6 +129,35 @@ let unmask :
   mut (vec u8) -> u32 -> u32 -> u32 -> u8 -> u8 -> u8 -> u8 ->
     mut (vec u8) / state, fail bounds :=
   | frame _ left _ _ _ _ _ when left = 0 -> frame
+  | frame at left key k0 k1 k2 k3 when left ≥ 4 ∧ at + 3 < vec.len frame -> match key with
+    | 0 -> (
+      frame[at] := frame[at] ^ k0;
+      frame[at + 1] := frame[at + 1] ^ k1;
+      frame[at + 2] := frame[at + 2] ^ k2;
+      frame[at + 3] := frame[at + 3] ^ k3;
+      unmask frame (at + 4) (left - 4) key k0 k1 k2 k3
+    )
+    | 1 -> (
+      frame[at] := frame[at] ^ k1;
+      frame[at + 1] := frame[at + 1] ^ k2;
+      frame[at + 2] := frame[at + 2] ^ k3;
+      frame[at + 3] := frame[at + 3] ^ k0;
+      unmask frame (at + 4) (left - 4) key k0 k1 k2 k3
+    )
+    | 2 -> (
+      frame[at] := frame[at] ^ k2;
+      frame[at + 1] := frame[at + 1] ^ k3;
+      frame[at + 2] := frame[at + 2] ^ k0;
+      frame[at + 3] := frame[at + 3] ^ k1;
+      unmask frame (at + 4) (left - 4) key k0 k1 k2 k3
+    )
+    | _ -> (
+      frame[at] := frame[at] ^ k3;
+      frame[at + 1] := frame[at + 1] ^ k0;
+      frame[at + 2] := frame[at + 2] ^ k1;
+      frame[at + 3] := frame[at + 3] ^ k2;
+      unmask frame (at + 4) (left - 4) key k0 k1 k2 k3
+    )
   | frame at left key k0 k1 k2 k3 when at < vec.len frame -> match key with
     | 0 -> (
       frame[at] := frame[at] ^ k0;
