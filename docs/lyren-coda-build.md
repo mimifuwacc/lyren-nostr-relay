@@ -96,9 +96,11 @@ separately; combining them with the event-tag validation and the larger event
 field helper chain can reproduce a Coda refusal. Those scratch checks use
 stub filter and storage providers, and do not yet map the root probe's
 `@1518` to the same source expression. Replacing `checked_event` with `none`
-in the full protocol file did not remove the root probe's failure. Adding
-leading blank lines did not change `@1518`. The number therefore remains an
-internal diagnostic, not a proven source line or byte offset.
+in the full protocol file did not remove the root probe's failure. Replacing
+seven repeated field-count traversals with a single pass in the scratch
+protocol also did not remove it. Adding leading blank lines did not change
+`@1518`. The number therefore remains an internal diagnostic, not a proven
+source line or byte offset.
 
 In an independent scratch package, replacing the whole `handle_event_line`
 body with `ok ()` while keeping its imports still fails. Removing all
