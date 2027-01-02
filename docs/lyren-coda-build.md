@@ -43,7 +43,10 @@ without subscriptions, and the bus graph without protocol build. A scoped
 worker calling `tcp.write` and one calling `fs.read_to_string` build on their
 own. This is a compact reproduction of an interaction between an imported
 effectful graph and scoped async code, but it does not identify the unsupported
-source expression or establish a connection to Lyren issue #9277.
+source expression or establish a connection to Lyren issue #9277. Inlining the
+event-ingest definitions into the same source unit as the scoped constant also
+fails with `unsupported expression`, so changing only the module boundary does
+not avoid the failure.
 
 The full relay has the same failure:
 
