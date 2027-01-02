@@ -24,7 +24,7 @@ A Nostr relay implemented in Lyren.
 - `tests/protocol.lyr` checks signed event verification with UTF-8 and escaped content, malformed event rejection, and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `tests/http_headers.lyr` checks bounded HTTP header reads.
-- `tests/websocket_frames.lyr` checks the advertised WebSocket payload limit.
+- `tests/websocket_frames.lyr` checks payload limits, buffered bytes, and exact outgoing length headers.
 - `.config.lyr` declares the package graph.
 
 ## Build and run
@@ -55,7 +55,8 @@ These host replays exercise a short masked frame arriving in separate reads, a v
 Close status 1009, an 18-byte masked payload spanning four-byte unmask batches plus a
 tail, and a WebSocket frame split between the HTTP Upgrade read and later TCP reads.
 The non-minimal 16-bit payload length encoding, unmasked frames, and nonzero RSV
-bits are rejected with Close status 1002.
+bits are rejected with Close status 1002. Outgoing frame headers are checked at
+the 125/126 and 65,535/65,536 byte boundaries.
 
 ```sh
 lyr exec --dialect full --host tests/replays/websocket_short_frame.run tests/replays/websocket_short_frame.lyr
@@ -118,7 +119,7 @@ The HTTP reader splits the request at the first `\r\n\r\n` boundary. Bytes it
 read beyond that boundary are retained as the start of the WebSocket frame
 stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 
-All ten declared suites pass (129 cases), and the project-wide `lyr check`
+All ten declared suites pass (133 cases), and the project-wide `lyr check`
 completes without warnings using the pinned Lyren snapshot. The native Apple
 Silicon Coda target reports `unsupported effects`. A minimal TCP listener builds
 for x64 Linux, but the full relay build there reports `unsupported expression`.

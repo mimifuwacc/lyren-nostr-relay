@@ -1,7 +1,8 @@
 // WebSocket frame lengths include headers, while the NIP-11 limit covers payload bytes.
 let env.package.src.relay.websocket_frames.(append_initial_websocket_bytes, websocket_frame_payload_is_valid)
-let env.core.(array.(slice, vec), bool.(bool, false, true), effect.(diverge, fail, state), failure.(oom), mem.(alloc, arena, mut), num.(u8, u32), text.(bytes))
-let env.std.(vec, vec.(view))
+let env.package.src.relay.websocket_output.(frame_header)
+let env.core.(array.(slice, vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(oom), mem.(alloc, arena, mut), num.(u8, u32), text.(bytes))
+let env.std.vec.(view)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -12,6 +13,28 @@ let main :=
       expect "${websocket_frame_payload_is_valid 131073}" "false"
     with it "copies binary bytes buffered after the HTTP handshake"
       expect "${buffered_frame_is_exact ()}" "true"
+    with it "encodes the short frame length boundary"
+      expect "${header_is_exact 129 125 (bytes "\x81\x7d")}" "true"
+    with it "encodes the 16-bit frame length boundary"
+      expect "${header_is_exact 129 126 (bytes "\x81\x7e\x00\x7e")}" "true"
+    with it "encodes the largest 16-bit frame length"
+      expect "${header_is_exact 129 65535 (bytes "\x81\x7e\xff\xff")}" "true"
+    with it "encodes the first 64-bit frame length"
+      expect "${header_is_exact 138 65536 (bytes "\x8a\x7f\x00\x00\x00\x00\x00\x01\x00\x00")}" "true"
+
+let header_is_exact : u8 -> u32 -> bytes -> bool / alloc, state, fail oom :=
+  | opcode length expected -> (
+    let room := arena 64;
+    let header := mut (vec.empty_in room ());
+    let _ := frame_header header opcode length;
+    bytes_equal (view header) expected 0
+  )
+
+let bytes_equal : bytes -> bytes -> u32 -> bool :=
+  | left right at when at = slice.len left -> decide_bool (at = slice.len right)
+  | left right at when at < slice.len left ∧ at < slice.len right ->
+    decide_bool (left[at] = right[at]) ∧ bytes_equal left right (at + 1)
+  | _ _ _ -> false
 
 let buffered_frame_is_exact : () -> bool / alloc, state, fail oom, diverge :=
   | () -> (

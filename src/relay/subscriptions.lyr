@@ -71,7 +71,7 @@ let handle_request :
       )
 
 let complete_request : ref tcp.stream -> string ->
-    result () io_error / async, net, alloc, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer id -> match send_eose peer id with
     | err e -> err e
     | ok _ -> ok ()
@@ -111,11 +111,11 @@ let remove_subscription_at : mut (vec subscription) -> str -> u32 -> () / state,
   | _ _ _ -> ()
 
 let {pub} broadcast_live_event : ref tcp.stream -> mut (vec subscription) -> str ->
-    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, fail problem, diverge :=
   | peer subscriptions raw -> broadcast_live_event_at peer subscriptions raw 0
 
 let broadcast_live_event_at : ref tcp.stream -> mut (vec subscription) -> str -> u32 ->
-    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, fail problem, diverge :=
   | peer subscriptions raw at when at < vec.len subscriptions -> match vec.at at subscriptions with
     | none -> broadcast_live_event_at peer subscriptions raw (at + 1)
     | some current -> match raw_event_matches_any_filter (string.view current.filters) raw with
@@ -125,12 +125,12 @@ let broadcast_live_event_at : ref tcp.stream -> mut (vec subscription) -> str ->
         | ok _ -> broadcast_live_event_at peer subscriptions raw (at + 1)
   | _ _ _ _ -> ok ()
 
-let send_closed : ref tcp.stream -> ref string -> string -> result () io_error / async, net, alloc, fail oom, diverge :=
+let send_closed : ref tcp.stream -> ref string -> string -> result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer subscription reason -> send_text peer "[\"CLOSED\",${string.view subscription},\"${reason}\"]"
 
 let send_subscription_events :
   ref tcp.stream -> ref string -> list filter_state -> list string ->
-    result () io_error / async, net, alloc, fail oom, fail problem, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, fail problem, diverge :=
   | _ _ _ nil -> ok ()
   | peer subscription filters (cons (raw, later)) -> match select_event_for_initial filters (string.view raw) with
     | (updated, false) -> send_subscription_events peer subscription updated later
@@ -140,7 +140,7 @@ let send_subscription_events :
 
 let send_event_line :
   ref tcp.stream -> ref string -> str ->
-    result () io_error / async, net, alloc, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer subscription raw -> (
     let prefix := str.bytes "[\"EVENT\",";
     let middle := str.bytes ",";

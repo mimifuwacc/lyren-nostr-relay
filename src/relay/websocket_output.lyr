@@ -2,7 +2,7 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, fail),
+  effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
@@ -15,25 +15,34 @@ let env.std.(
   net.tcp,
   slice,
   vec,
-  vec.(push, view),
+  vec.(push, reserve, view),
 )
 
 let {pub} write_event_header :
-  ref tcp.stream -> u8 -> u32 -> result () io_error / async, net, alloc, diverge :=
+  ref tcp.stream -> u8 -> u32 -> result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer opcode length -> (
-    let room := arena 10;
+    let room := arena 64;
     let header := mut (vec.empty_in room ());
+    let _ := frame_header header opcode length;
+    tcp.write peer (vec.view header)
+  )
+
+// Build an unmasked server frame header in the caller's arena.
+let {pub} frame_header : mut (vec u8) -> u8 -> u32 -> () / alloc, state, fail oom :=
+  | header opcode length -> match vec.reserve 10 header with
+    | err _ -> fail (oom ())
+    | ok _ -> (
     let _ := vec.push opcode header;
     match length with
       | _ when length ≤ 125 -> (
         let _ := vec.push (u8 length) header;
-        tcp.write peer (vec.view header)
+        ()
       )
       | _ when length ≤ 65535 -> (
         let _ := vec.push (u8 126) header;
         let _ := vec.push (u8 (length >> 8 & 255)) header;
         let _ := vec.push (u8 (length & 255)) header;
-        tcp.write peer (vec.view header)
+        ()
       )
       | _ -> (
         let _ := vec.push (u8 127) header;
@@ -45,11 +54,11 @@ let {pub} write_event_header :
         let _ := vec.push (u8 (length >> 16 & 255)) header;
         let _ := vec.push (u8 (length >> 8 & 255)) header;
         let _ := vec.push (u8 (length & 255)) header;
-        tcp.write peer (vec.view header)
+        ()
       )
-  )
+    )
 
-let {pub} send_control : ref tcp.stream -> u8 -> bytes -> result () io_error / async, net, alloc, diverge :=
+let {pub} send_control : ref tcp.stream -> u8 -> bytes -> result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer opcode payload -> (
     let length := slice.len payload;
     match write_event_header peer opcode length with
@@ -59,7 +68,7 @@ let {pub} send_control : ref tcp.stream -> u8 -> bytes -> result () io_error / a
 
 let {pub} send_eose :
   ref tcp.stream -> ref string ->
-    result () io_error / async, net, alloc, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer subscription -> (
     let prefix := str.bytes "[\"EOSE\",";
     let suffix := str.bytes "]";
@@ -75,7 +84,7 @@ let {pub} send_eose :
 
 let {pub} send_ok :
   ref tcp.stream -> bytes -> bool -> str ->
-    result () io_error / async, net, alloc, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer id accepted reason -> (
     let prefix := str.bytes "[\"OK\",\"";
     let status := match accepted with
@@ -98,12 +107,12 @@ let {pub} send_ok :
 
 let {pub} send_notice :
   ref tcp.stream -> string ->
-    result () io_error / async, net, alloc, fail oom, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer text -> send_text peer "[\"NOTICE\",\"${text}\"]"
 
 let {pub} send_text :
   ref tcp.stream -> string ->
-    result () io_error / async, net, alloc, diverge :=
+    result () io_error / async, net, alloc, state, fail oom, diverge :=
   | peer payload -> match write_event_header peer 129 (str.len (string.view payload)) with
     | err e -> err e
     | ok _  -> tcp.write peer (str.bytes (string.view payload))
