@@ -35,7 +35,9 @@ through Coda and the import-only channel probe still fails at
 at `unsupported effects@2203`. In that upstream source, `lower_line_pair`
 still refuses when `has_lines` is false, `clock_find` still runs only in the
 `links_asked` branch, and `fr_prescan_module` still refuses nonzero places in
-separate objects.
+separate objects. With this latest compiler, `lyr check` and all eleven
+declared suites (152 cases) pass; the failure is specific to Coda compilation
+of the relay package and the minimal provider graph.
 
 ## Minimal reproduction
 
