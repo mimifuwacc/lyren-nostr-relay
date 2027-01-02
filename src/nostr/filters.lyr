@@ -2,7 +2,7 @@
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(fail),
+  effect.(attempt, fail),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u32, u8),
@@ -56,8 +56,8 @@ let select_filter_states : list filter_state -> ref json -> (list filter_state, 
   )
 
 let {pub} filters_are_valid : str -> bool / alloc, fail oom, fail problem :=
-  | filters -> match json.parse filters with
-    | json.items values -> filter_objects_are_valid values
+  | filters -> match with (attempt problem) (json.parse filters) with
+    | ok (json.items values) -> filter_objects_are_valid values
     | _ -> false
 
 let filter_objects_are_valid : ref (list json) -> bool :=
@@ -76,8 +76,27 @@ let filter_is_valid : ref json -> bool :=
   | filter -> filter_members_are_supported filter
 
 let filter_members_are_supported : ref json -> bool :=
-  | json.members members -> supported_filter_members members
+  | json.members members -> filter_member_names_are_unique members ∧ supported_filter_members members
   | _ -> false
+
+let filter_member_names_are_unique : ref (list (string, json)) -> bool :=
+  | nil -> true
+  | cons ((name, _), later) ->
+    decide_bool (filter_member_name_count (string.view name) later = 0)
+      ∧ filter_member_names_are_unique later
+
+let filter_member_name_count : str -> ref (list (string, json)) -> u32 :=
+  | _ nil -> 0
+  | wanted (cons ((name, _), later)) -> match filter_member_names_equal
+      (str.bytes wanted) (str.bytes (string.view name)) 0 with
+    | true -> 1 + filter_member_name_count wanted later
+    | false -> filter_member_name_count wanted later
+
+let filter_member_names_equal : bytes -> bytes -> u32 -> bool :=
+  | left right at when at = slice.len left -> decide_bool (at = slice.len right)
+  | left right at when at < slice.len left ∧ at < slice.len right ->
+    decide_bool (left[at] = right[at]) ∧ filter_member_names_equal left right (at + 1)
+  | _ _ _ -> false
 
 let supported_filter_members : ref (list (string, json)) -> bool :=
   | nil -> true
