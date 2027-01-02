@@ -117,6 +117,19 @@ having been recorded. The original `@1518` happens to point into the `line`
 result type in `std/channel.lyr`; it is not the Coda source call site and is
 not a meaningful expression identifier.
 
+This identifies the minimal Lyren source expression that exercises the
+refusal: calling `pair ()` from a root that imports the protocol, filters, and
+storage providers (`coda_nostr_channel_pair_call_graph.lyr`). The standard
+library's `pair` body calls `pair_peers ()`, which reaches the tagged Coda
+branch above. The same call without those three provider groups builds, and
+the three imports without calling `pair` build. In the full relay, `pair ()`
+appears at the startup path and in `upgrade`; the `@2446` offset does not
+distinguish which call is being lowered. The compiler evidence does not yet
+identify a more specific source construct inside `pair ()`, nor explain why
+the provider graph prevents `line_reserved` from being recorded. So the
+diagnosis is the Coda lowering/capability path, not a claim that a particular
+relay expression or the `send` body is unsupported.
+
 As a diagnostic only, recording `line_reserved` unconditionally during
 `link_prepare` in the scratch compiler lets the channel unit get past this
 refusal and reach `fr_prescan_module` in `frame_scan.lyr`. That code rejects a

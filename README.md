@@ -130,10 +130,14 @@ stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 All eleven declared suites pass (152 cases), and the project-wide `lyr check`
 completes without warnings using the pinned Lyren snapshot. A minimal TCP
 listener builds for x64 Linux, but the full relay does not. Instrumented Coda
-probes trace its first `unsupported expression` refusal to the standard
-channel's `pair_peers` lowering: separate objects cannot reserve the fixed
-frame storage that this operation needs. Moving a pair wrapper into the root
-source still fails once the Nostr providers make that root a separate object.
+probes identify the failing path: a minimal root-level `pair ()` call, with
+the protocol, filters, and storage providers imported, reaches the standard
+channel's `pair_peers` lowering and is rejected because the Coda frame lacks
+the `line_reserved` capability. The compiler's exact reason for omitting that
+capability in this provider graph is not yet known, and the full relay's
+`@2446` offset does not identify which of its two `pair ()` call sites is
+being lowered. Moving a pair wrapper into the root source still fails once
+the Nostr providers make that root a separate object.
 The native Apple Silicon Coda target reports `unsupported effects`, and the
 interpreter stops at the standard library's 81,920-token parser limit. The full
 runtime behavior has not yet been verified against a generated relay binary.
