@@ -1,6 +1,6 @@
 // Basic protocol checks for event metadata and RFC 6455 client keys.
-let env.package.src.nostr.protocol.(event_id, event_integer_field, event_is_valid, event_kind, websocket_key_is_valid)
-let env.core.(array.(slice), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), num.(u32), option.(none, some), mem.(alloc, arena, provider), text.(bytes, str, string))
+let env.package.src.nostr.protocol.(event_id, event_integer_field, event_is_valid, event_kind, event_pubkey, websocket_key_is_valid)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), num.(u32), option.(none, some), mem.(alloc, arena, provider), text.(bytes, str, string))
 let env.std.(encoding.json.(problem), process, testing.(expect, it, suite))
 
 let main :=
@@ -22,6 +22,8 @@ let main :=
       expect "${top_level_kind_is_selected "{\"extension\":{\"kind\":2},\"kind\":1}"}" "true"
     with it "decodes escaped kind field names"
       expect "${escaped_kind_is_read "{\"k\\u0069nd\":1}"}" "true"
+    with it "decodes escaped public key fields and values"
+      expect "${escaped_pubkey_is_read "{\"p\\u0075bkey\":\"\\u0061aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"}" "true"
     with it "reads negative Unix timestamps from top-level event fields"
       expect "${negative_timestamp_is_read "{\"created_at\":-1,\"extension\":{\"created_at\":50}}"}" "true"
     with it "accepts the RFC 6455 example client key"
@@ -61,6 +63,13 @@ let top_level_kind_is_selected : str -> bool / alloc, fail oom, fail problem :=
 let escaped_kind_is_read : str -> bool / alloc, fail oom, fail problem :=
   | raw -> match event_kind raw with
     | some 1 -> true
+    | _ -> false
+
+let escaped_pubkey_is_read : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> match event_pubkey raw with
+    | some key -> (
+      decide_bool (string.view key = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    )
     | _ -> false
 
 let negative_timestamp_is_read : str -> bool / alloc, fail oom, fail problem :=

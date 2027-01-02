@@ -228,91 +228,9 @@ let {pub} event_integer_field : str -> str -> option i64 / alloc, fail oom, fail
       | some (json.whole value) -> some value
       | _ -> none
 
-let {pub} event_pubkey : str -> option bytes :=
-  | raw -> event_string_field "pubkey" raw
-
-let event_string_field : str -> str -> option bytes :=
-  | name raw -> match find_top_level_member (str.bytes raw) (str.bytes name) 0 0 (slice.len (str.bytes raw)) with
-    | some at when at < slice.len (str.bytes raw) -> match byte_is (str.bytes raw) at 34 with
-      | true -> match json_string_end (str.bytes raw) (at + 1) (slice.len (str.bytes raw) - at - 1) with
-        | some end_at -> some (slice.take (end_at - at - 1) (slice.drop (at + 1) (str.bytes raw)))
-        | _ -> none
-      | false -> none
-    | _ -> none
-
-let find_top_level_member : bytes -> bytes -> u32 -> u32 -> u32 -> option u32 :=
-  | data wanted at depth left when left = 0 -> none
-  | data wanted at depth left when at < slice.len data -> match data[at] with
-    | 34 -> match json_string_end data (at + 1) (slice.len data - at - 1) with
-      | some end_at -> match depth with
-        | 1 when bytes_match_at data wanted (at + 1) 0 (end_at - at - 1) -> (
-          let after_key := skip_json_space data (end_at + 1);
-          match byte_is data after_key 58 with
-          | true -> some (skip_json_space data (after_key + 1))
-          | false -> find_top_level_member data wanted (end_at + 1) depth (left - 1)
-        )
-        | _ -> find_top_level_member data wanted (end_at + 1) depth (left - 1)
-      | none -> none
-    | 123 -> find_top_level_member data wanted (at + 1) (depth + 1) (left - 1)
-    | 91 -> find_top_level_member data wanted (at + 1) (depth + 1) (left - 1)
-    | 125 when depth = 1 -> none
-    | 125 when depth = 0 -> none
-    | 125 -> find_top_level_member data wanted (at + 1) (depth - 1) (left - 1)
-    | 93 when depth = 0 -> none
-    | 93 -> find_top_level_member data wanted (at + 1) (depth - 1) (left - 1)
-    | _ -> find_top_level_member data wanted (at + 1) depth (left - 1)
-  | _ _ _ _ _ -> none
-
-let json_string_end : bytes -> u32 -> u32 -> option u32 :=
-  | data at left when left = 0 -> none
-  | data at left when at < slice.len data -> match data[at] with
-    | 34 -> some at
-    | 92 when 1 < left ∧ at + 1 < slice.len data -> json_string_end data (at + 2) (left - 2)
-    | _ -> json_string_end data (at + 1) (left - 1)
-  | _ _ _ -> none
-
-let bytes_match_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | _ wanted _ matched left when left = 0 -> decide_bool (matched = slice.len wanted)
-  | data wanted at matched left when at < slice.len data ∧ matched < slice.len wanted ->
-    decide_bool (data[at] = wanted[matched]) ∧ bytes_match_at data wanted (at + 1) (matched + 1) (left - 1)
-  | _ _ _ _ _ -> false
-
-let skip_json_space : bytes -> u32 -> u32 :=
-  | data at -> match at with
-    | _ when at < slice.len data ∧ (data[at] = 32 ∨ data[at] = 9 ∨ data[at] = 10 ∨ data[at] = 13) ->
-      skip_json_space data (at + 1)
-    | _ -> at
-
-let byte_is : bytes -> u32 -> u8 -> bool :=
-  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
-  | _ _ _ -> false
-
-let event_number : bytes -> u32 -> u32 -> option i64 :=
-  | data at left -> match byte_is data at 45 with
-    | true when left > 1 -> event_number_digits data (at + 1) (left - 1) 0 true false
-    | true -> none
-    | false -> event_number_digits data at left 0 false false
-
-let event_number_digits : bytes -> u32 -> u32 -> i64 -> bool -> bool -> option i64 :=
-  | data at left value negative seen when left = 0 -> match seen with
-    | true -> signed_event_number value negative
-    | false -> none
-  | data at left value negative seen when at < slice.len data -> match data[at] with
-    | digit when 48 ≤ digit ∧ digit ≤ 57 ->
-      event_number_digits data (at + 1) (left - 1) (value * 10 + i64 digit - 48) negative true
-    | 32 -> event_number_result value negative seen
-    | 9 -> event_number_result value negative seen
-    | 10 -> event_number_result value negative seen
-    | 13 -> event_number_result value negative seen
-    | 44 -> event_number_result value negative seen
-    | 125 -> event_number_result value negative seen
-    | _ -> none
-  | _ _ _ _ _ _ -> none
-
-let event_number_result : i64 -> bool -> bool -> option i64 :=
-  | value negative true -> signed_event_number value negative
-  | _ _ _ -> none
-
-let signed_event_number : i64 -> bool -> option i64 :=
-  | value true -> some (0 - value)
-  | value false -> some value
+let {pub} event_pubkey : str -> option string / alloc, fail oom, fail problem :=
+  | raw -> match with (attempt problem) (json.parse raw) with
+    | err _ -> none
+    | ok event -> match json.member "pubkey" event with
+      | some (json.text pubkey) -> some (string.copy (string.view pubkey))
+      | _ -> none
