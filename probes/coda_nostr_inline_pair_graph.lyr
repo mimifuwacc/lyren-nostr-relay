@@ -1,0 +1,25 @@
+// Test whether a root-unit pair wrapper can own the channel line slots.
+let env.package.src.nostr.protocol.(event_id)
+let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
+let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.core.num.(u32)
+let env.core.result.(err, ok, result)
+let env.std.host.(io_error, named)
+
+let line := (| held u32)
+let pair_peers : () -> result (u32, u32) u32 / net
+let drop_peer : u32 -> result () u32 / net
+
+let pair : () -> result (line, line) io_error / net :=
+  | () -> match pair_peers () with
+    | err cause -> err (named cause)
+    | ok (first, second) -> ok (held first, held second)
+
+let main : () -> result () io_error / net :=
+  | () -> match pair () with
+    | err cause -> err cause
+    | ok (held first, held second) -> (
+      let _ := drop_peer first;
+      let _ := drop_peer second;
+      ok ()
+    )

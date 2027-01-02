@@ -56,6 +56,9 @@ lyr build --target x64_linux --dialect full probes/coda_nostr_import_graph_witho
 lyr build --target x64_linux --dialect full probes/coda_nostr_channel_pair_graph.lyr
 lyr check probes/coda_nostr_channel_pair_call_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_nostr_channel_pair_call_graph.lyr
+lyr check probes/coda_inline_pair_control.lyr probes/coda_nostr_inline_pair_graph.lyr
+lyr build --target x64_linux --dialect full probes/coda_inline_pair_control.lyr
+lyr build --target x64_linux --dialect full probes/coda_nostr_inline_pair_graph.lyr
 ```
 
 On the pinned Lyren commit, all twelve dependency-only controls above build,
@@ -125,24 +128,19 @@ pair feature needs support for its reserved storage in separate objects, or a
 build path that keeps the channel provider in the final program unit. No
 project source or pinned compiler input was changed for these experiments.
 
-A scratch package was used to test source-level candidates. Replacing the
-protocol module with a minimal `event_id` stub removes the failure. In a
-reduced protocol module, string-length checks and kind-range checks build
-separately; combining them with the event-tag validation and the larger event
-field helper chain can reproduce a Coda refusal. Those scratch checks use
-stub filter and storage providers, and do not yet map the root probe's
-`@1518` to the same source expression. Replacing `checked_event` with `none`
-in the full protocol file did not remove the root probe's failure. Replacing
-seven repeated field-count traversals with a single pass in the scratch
-protocol also did not remove it. Adding leading blank lines did not change
-`@1518`. The number therefore remains an internal diagnostic, not a proven
-source line or byte offset.
+Moving a minimal `pair_peers` wrapper into the probe's root source is not a
+workaround when the three Nostr providers are present. The root-local control
+`probes/coda_inline_pair_control.lyr` builds through Coda, while
+`probes/coda_nostr_inline_pair_graph.lyr` passes `lyr check` and fails with
+`unsupported memory@0`. The tagged scratch compiler places that refusal at the
+same `frame_scan.lyr` guard for nonzero frame places in a separate object.
+This confirms that the root also becomes a separate object in the multi-module
+build, even when the channel wrapper itself is written in the root source.
 
-In an independent scratch package, replacing the whole `handle_event_line`
-body with `ok ()` while keeping its imports still fails. Removing all
-package-module imports from that scratch version makes it build. This points
-to an interaction in the imported module graph, rather than the relay handler
-body, but does not yet identify the exact Coda lowering rule.
+Earlier protocol-only scratch reductions changed the provider graph and could
+remove or move the failure. They do not identify a protocol expression as its
+cause; the tagged Coda site and the separate-object frame-place guard are the
+direct evidence for this blocker.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
