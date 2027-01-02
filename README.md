@@ -94,7 +94,7 @@ serializes command replies, control frames, and live events. Fragmented text
 messages are assembled before UTF-8 validation, and Ping frames may be handled
 between fragments. Non-IPv4 listener configuration remains incomplete.
 
-All nine declared suites pass (97 cases). Individual relay and WebSocket source
+All nine declared suites pass (101 cases). Individual relay and WebSocket source
 units pass `lyr check`, but the project-wide `lyr check` currently stops at the
 standard JSON library's 81,920-token parser limit. The current Lyren Coda backend
 does not generate the full relay binary: the native Apple Silicon target reports
