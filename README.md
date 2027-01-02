@@ -142,8 +142,10 @@ two `pair ()` call sites is being lowered. Moving a pair wrapper into the
 root source still fails once the Nostr providers make that root a separate
 object.
 The native Apple Silicon Coda target reports `unsupported effects`, and the
-interpreter stops at the standard library's 81,920-token parser limit. The full
-runtime behavior has not yet been verified against a generated relay binary.
+interpreter stops at the standard library's 81,920-token parser limit. The
+generator fallback also refuses the package graph because it requires one
+compilation unit. The full runtime behavior has not yet been verified against
+a generated relay binary.
 
 ## Cryptographic assurance
 

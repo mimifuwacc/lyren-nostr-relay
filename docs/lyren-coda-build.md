@@ -149,6 +149,14 @@ pair feature needs support for its reserved storage in separate objects, or a
 build path that keeps the channel provider in the final program unit. No
 project source or pinned compiler input was changed for these experiments.
 
+The generator fallback does not provide that build path for the current
+package graph. Pinned Lyren rejects
+`lyr build --generator 256 --dialect full src/relay/relay.lyr` with
+`--generator requires a single compilation unit`; passing all project source
+files in one invocation gets the same refusal. The generator option therefore
+cannot currently build this package without first flattening its module
+graph.
+
 The full relay's pinned build was repeated with the tagged scratch compiler.
 Its ordinary `unsupported expression@2446` is also emitted from this same
 `lower_line_pair` refusal. The offset points into the `send` body in
