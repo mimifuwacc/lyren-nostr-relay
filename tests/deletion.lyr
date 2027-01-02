@@ -108,7 +108,9 @@ let deletion_reference_result : () -> bool / alloc, fail oom, fail problem :=
     deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"e\",\"0000000000000000000000000000000000000000000000000000000000000000\"]]}",
     deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"0:0000000000000000000000000000000000000000000000000000000000000000:\"]]}",
     deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"1:0000000000000000000000000000000000000000000000000000000000000000:\"]]}",
-    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"030000:0000000000000000000000000000000000000000000000000000000000000000:\"]]}"
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"030000:0000000000000000000000000000000000000000000000000000000000000000:\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"0:0000000000000000000000000000000000000000000000000000000000000000:name\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"30023:0000000000000000000000000000000000000000000000000000000000000000:article\"]]}"
   ) with
-    | (false, false, false, true, true, false, false) -> true
+    | (false, false, false, true, true, false, false, false, true) -> true
     | _ -> false

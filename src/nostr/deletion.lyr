@@ -8,7 +8,7 @@ let {pub} deletion_request_matches_event : str -> str -> bool / alloc, diverge, 
     one_event (events_from_jsonl (string.copy request)),
     one_event (events_from_jsonl (string.copy candidate))
   ) with
-    | (some deletion, some event) -> deletion_targets_event request deletion event
+    | (some deletion, some event) -> deletion_targets_event request (ref deletion) (ref event)
     | _ -> false
 
 let {pub} deletion_request_has_reference : str -> bool / alloc, fail oom, fail problem :=
@@ -32,16 +32,38 @@ let valid_event_id_reference : str -> bool :=
 let valid_address_reference : str -> bool :=
   | address -> match cut ":" address with
     | some (kind, rest) -> match cut ":" rest with
-      | some (pubkey, _) -> valid_replaceable_kind kind ∧ valid_event_id_reference pubkey
+      | some (pubkey, d) -> match valid_replaceable_kind kind with
+        | false -> false
+        | true -> match valid_event_id_reference pubkey with
+          | false -> false
+          | true -> match normal_replaceable_kind kind with
+            | true -> decide_bool (str.len d = 0)
+            | false -> true
       | _ -> false
     | _ -> false
 
 let valid_replaceable_kind : str -> bool :=
+  | kind -> match valid_kind_text kind with
+    | true -> normal_replaceable_kind kind ∨ addressable_kind kind
+    | false -> false
+
+let normal_replaceable_kind : str -> bool :=
+  | kind when kind = "0" ∨ kind = "3" -> true
+  | kind -> match decimal_kind (str.bytes kind) 0 0 with
+    | value when 10000 ≤ value ∧ value < 20000 -> true
+    | _ -> false
+
+let addressable_kind : str -> bool :=
+  | kind -> match decimal_kind (str.bytes kind) 0 0 with
+    | value when 30000 ≤ value ∧ value < 40000 -> true
+    | _ -> false
+
+let valid_kind_text : str -> bool :=
   | kind when str.len kind > 5 -> false
   | kind when 1 < str.len kind -> match str.bytes kind with
     | data when slice.len data > 1 -> match data[0] with
       | 48 -> false
-      | _ -> replaceable_kind_number kind
+      | _ -> true
     | _ -> false
   | kind when str.len kind = 1 -> replaceable_kind_number kind
   | _ -> false
@@ -73,41 +95,51 @@ let exact_lower_hex_64 : bytes -> u32 -> bool :=
   | _ _ -> false
 
 let {pub} event_deleted_by_any_request : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
-  | stored candidate -> event_deleted_by_requests (events_from_jsonl (string.copy stored)) candidate
+  | stored candidate -> (
+    let requests := deletion_requests (events_from_jsonl (string.copy stored));
+    let event := one_event (events_from_jsonl (string.copy candidate));
+    match event with
+      | some found -> event_deleted_by_requests (ref requests) (ref found)
+      | _ -> false
+  )
 
-let event_deleted_by_requests : list stored_event -> str -> bool / alloc, diverge, fail oom, fail problem :=
-  | (cons (request, later)) candidate when request.kind = 5 -> match
-      deletion_request_matches_event (string.view request.raw) candidate with
+let deletion_requests : list stored_event -> list stored_event / alloc, fail oom :=
+  | (cons (event, later)) when event.kind = 5 -> cons (event, deletion_requests later)
+  | (cons (_, later)) -> deletion_requests later
+  | _ -> nil
+
+let event_deleted_by_requests : ref (list stored_event) -> ref stored_event -> bool / alloc, diverge, fail oom, fail problem :=
+  | (cons (request, later)) candidate -> match
+      deletion_targets_event (string.view request.raw) (ref request) (ref candidate) with
     | true -> true
     | false -> event_deleted_by_requests later candidate
-  | (cons (_, later)) candidate -> event_deleted_by_requests later candidate
   | _ _ -> false
 
 let {pub} visible_events_for_initial : str -> list string / alloc, diverge, fail oom, fail problem, fail zero_divisor :=
   | stored -> (
+    let requests := deletion_requests (events_from_jsonl (string.copy stored));
     let ordered := sort_events (events_from_jsonl (string.copy stored));
-    let visible := retain_visible_stored_events stored ordered;
+    let visible := retain_visible_stored_events requests ordered;
     raw_events (latest_events visible)
   )
 
-let retain_visible_stored_events : str -> list stored_event -> list stored_event / alloc, diverge, fail oom, fail problem :=
-  | stored (cons (event, later)) -> match
-      event_deleted_by_any_request stored (string.view event.raw) with
-    | true -> retain_visible_stored_events stored later
-    | false -> cons (event, retain_visible_stored_events stored later)
+let retain_visible_stored_events : ref (list stored_event) -> list stored_event -> list stored_event / alloc, diverge, fail oom, fail problem :=
+  | all_events (cons (event, later)) -> match event_deleted_by_requests all_events (ref event) with
+    | true -> retain_visible_stored_events all_events later
+    | false -> cons (event, retain_visible_stored_events all_events later)
   | _ nil -> nil
 
 let one_event : list stored_event -> option stored_event :=
   | cons (event, _) -> some event
   | _ -> none
 
-let deletion_targets_event : str -> stored_event -> stored_event -> bool / alloc, fail oom, fail problem :=
+let deletion_targets_event : str -> ref stored_event -> ref stored_event -> bool / alloc, fail oom, fail problem :=
   | _ deletion event when event.kind = 5 -> false
   | request deletion event when deletion.kind = 5 ∧ deletion.pubkey = event.pubkey ->
     match with (attempt problem) (json.parse request) with
       | err _ -> false
       | ok value -> match json.member "tags" value with
-        | some (json.items tags) -> deletion_tag_matches tags (ref deletion) (ref event)
+        | some (json.items tags) -> deletion_tag_matches tags deletion event
         | _ -> false
   | _ _ _ -> false
 
