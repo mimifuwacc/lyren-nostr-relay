@@ -1,0 +1,109 @@
+// Case-insensitive HTTP/1.x header lookup for the relay handshake.
+let env.core.(array.(slice), bool.(bool, decide_bool, false, true), effect.(diverge, fail), failure.(oom), mem.(alloc), num.(u32), option.(none, option, some), result.(err, ok), text.(bytes, str, string))
+let env.std.(slice, slice.(drop, take), text.ascii.(lower), text.rules.substrings.(first, found))
+
+let {pub} header_value : str -> str -> option string / alloc, fail oom, diverge :=
+  | request wanted -> find_header request wanted 0 (str.len request)
+
+let find_header : str -> str -> u32 -> u32 -> option string / alloc, fail oom, diverge :=
+  | request wanted at total when at < total -> (
+    let remaining := slice.drop at (str.bytes request);
+    match first (str.bytes "\r\n") remaining with
+      | found length when length = 0 -> none
+      | found length -> match str.from_utf8 (slice.take length remaining) with
+        | err _ -> none
+        | ok line -> match header_from_line line wanted with
+          | some value -> some value
+          | none -> find_header request wanted (at + length + 2) total
+      | _ -> none
+  )
+  | _ _ _ _ -> none
+
+let header_from_line : str -> str -> option string / alloc, fail oom :=
+  | line wanted -> match first (str.bytes ":") (str.bytes line) with
+    | found colon -> match str.from_utf8 (slice.take colon (str.bytes line)) with
+      | err _ -> none
+      | ok name -> match ascii_lower_equal name wanted with
+        | true -> header_value_from_bytes (str.bytes line) (colon + 1) (str.len line)
+        | false -> none
+    | _ -> none
+
+let header_value_from_bytes : bytes -> u32 -> u32 -> option string / alloc, fail oom :=
+  | data at end -> (
+    let start := skip_leading_ows data at end;
+    let stop := skip_trailing_ows data end start;
+    match str.from_utf8 (take (stop - start) (drop start data)) with
+      | err _ -> none
+      | ok value -> some (string.copy value)
+  )
+
+let skip_leading_ows : bytes -> u32 -> u32 -> u32 :=
+  | data at end when at < end ∧ end ≤ slice.len data -> match data[at] with
+    | 32 -> skip_leading_ows data (at + 1) end
+    | 9 -> skip_leading_ows data (at + 1) end
+    | _ -> at
+  | _ at _ -> at
+
+let skip_trailing_ows : bytes -> u32 -> u32 -> u32 :=
+  | data end start when start < end ∧ end ≤ slice.len data -> match data[end - 1] with
+    | 32 -> skip_trailing_ows data (end - 1) start
+    | 9 -> skip_trailing_ows data (end - 1) start
+    | _ -> end
+  | _ _ start -> start
+
+let {pub} header_has_token : str -> str -> bool / alloc, fail oom, diverge :=
+  | value wanted -> header_token_at (str.bytes (string.view (lower value))) wanted 0
+
+let {pub} ascii_lower_equal : str -> str -> bool / alloc, fail oom :=
+  | value wanted -> match string.view (lower value) with
+    | lowered when lowered = wanted -> true
+    | _ -> false
+
+let {pub} ascii_lower_contains : str -> str -> bool / alloc, fail oom :=
+  | value wanted -> match first (str.bytes wanted) (str.bytes (string.view (lower value))) with
+    | found _ -> true
+    | _ -> false
+
+let {pub} request_line_is_http11 : str -> bool :=
+  | request -> match first (str.bytes "\r\n") (str.bytes request) with
+    | found length -> has_http11_suffix (take length (str.bytes request))
+    | _ -> false
+
+let has_http11_suffix : bytes -> bool :=
+  | line when 9 ≤ slice.len line -> equal_bytes_at line (str.bytes " HTTP/1.1") (slice.len line - 9) 0 9
+  | _ -> false
+
+let equal_bytes_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ _ 0 -> true
+  | left right a b remaining when a < slice.len left ∧ b < slice.len right ->
+    decide_bool (left[a] = right[b]) ∧ equal_bytes_at left right (a + 1) (b + 1) (remaining - 1)
+  | _ _ _ _ _ -> false
+
+let header_token_at : bytes -> str -> u32 -> bool / alloc, fail oom, diverge :=
+  | data wanted at -> (
+    let start := skip_token_separators data at (slice.len data);
+    let end := token_end data start (slice.len data);
+    match end > start with
+      | false -> false
+      | true -> match str.from_utf8 (take (end - start) (drop start data)) with
+        | err _ -> false
+        | ok token -> match ascii_lower_equal token wanted with
+          | true -> true
+          | false -> header_token_at data wanted (end + 1)
+  )
+
+let skip_token_separators : bytes -> u32 -> u32 -> u32 :=
+  | data at end when at < end ∧ end ≤ slice.len data -> match data[at] with
+    | 32 -> skip_token_separators data (at + 1) end
+    | 9 -> skip_token_separators data (at + 1) end
+    | 44 -> skip_token_separators data (at + 1) end
+    | _ -> at
+  | _ at _ -> at
+
+let token_end : bytes -> u32 -> u32 -> u32 :=
+  | data at end when at < end ∧ end ≤ slice.len data -> match data[at] with
+    | 32 -> at
+    | 9 -> at
+    | 44 -> at
+    | _ -> token_end data (at + 1) end
+  | _ at _ -> at

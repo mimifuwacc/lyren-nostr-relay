@@ -1,5 +1,5 @@
 // WebSocket control payloads must preserve arbitrary octets through text channels.
-let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_control_payload, encode_control_payload)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload, encode_control_payload, websocket_close_payload_is_valid)
 let env.core.(array.(vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut), num.(u8, u32), option.(none, option, some), result.(err, ok), text.(str, string))
 let env.std.(testing.(expect, it, suite), vec, vec.(at, push, view))
 
@@ -11,6 +11,16 @@ let main :=
       expect "${maximum_control_payload_roundtrip ()}" "true"
     with it "joins fragments before decoding split UTF-8"
       expect "${fragmented_utf8_roundtrip ()}" "true"
+    with it "accepts an empty close payload"
+      expect "${close_payload_result 0}" "true"
+    with it "accepts a registered close status with UTF-8 reason text"
+      expect "${close_payload_result 1}" "true"
+    with it "rejects reserved close status codes"
+      expect "${close_payload_result 2}" "true"
+    with it "rejects invalid UTF-8 close reasons"
+      expect "${close_payload_result 3}" "true"
+    with it "rejects invalid close payloads before they can be echoed"
+      expect "${encoded_close_payload_result ()}" "true"
     with it "rejects odd-length hexadecimal"
       expect "${invalid_control_payload "f"}" "true"
     with it "rejects a non-hexadecimal pair"
@@ -73,4 +83,29 @@ let push_zeros : u32 -> mut (vec u8) -> () / alloc, state, fail oom, fail bounds
   | count output -> (
     let _ := vec.push (u8 0) output;
     push_zeros (count - 1) output
+  )
+
+let close_payload_result : u32 -> bool / alloc, fail oom, fail bounds :=
+  | which -> (
+    let room := arena 16;
+    let payload := mut (vec.empty_in room ());
+    let _ := match which with
+      | 0 -> ()
+      | 1 -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 232) payload; let _ := vec.push (u8 195) payload; let _ := vec.push (u8 169) payload; ())
+      | 2 -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 237) payload; ())
+      | _ -> (let _ := vec.push (u8 3) payload; let _ := vec.push (u8 232) payload; let _ := vec.push (u8 255) payload; ());
+    let valid := websocket_close_payload_is_valid (vec.view payload);
+    decide_bool (valid = (which < 2))
+  )
+
+let encoded_close_payload_result : () -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> (
+    let room := arena 16;
+    let valid := mut (vec.empty_in room ());
+    let invalid := mut (vec.empty_in room ());
+    let valid_result := decode_close_payload "03e8c3a9" valid;
+    let invalid_result := decode_close_payload "03ed" invalid;
+    match (valid_result, invalid_result) with
+      | (true, false) -> true
+      | _ -> false
   )

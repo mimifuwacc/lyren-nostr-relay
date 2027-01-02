@@ -23,6 +23,10 @@ let env.std.(
 let {pub} register : ref line -> line -> result () io_error / async, net, alloc, diverge, fail oom :=
   | broker (held endpoint) -> send broker (string.view "R${endpoint}")
 
+// Remove a session whose WebSocket writer has exited.
+let {pub} unregister : ref line -> line -> result () io_error / async, net, alloc, diverge, fail oom :=
+  | broker (held endpoint) -> send broker (string.view "U${endpoint}")
+
 // Publish one validated event to every registered session inbox.
 let {pub} publish : ref line -> str -> result () io_error / async, net, alloc, diverge, fail oom :=
   | broker raw -> send broker (string.view "E${raw}")
@@ -36,33 +40,48 @@ let {pub} run : ref line -> () / async, net, alloc, state, fail oom, diverge :=
   )
 
 let serve : ref line -> mut (vec line) -> () / async, net, alloc, state, fail oom, diverge :=
-  | broker sessions -> loop () with
-    | () -> match receive broker with
-      | err _ -> ()
-      | ok none -> ()
-      | ok (some message) -> match cut "R" (string.view message) with
+  | broker sessions -> match receive broker with
+    | err _ -> ()
+    | ok none -> ()
+    | ok (some message) -> match cut "R" (string.view message) with
+      | some ("", endpoint_text) -> match u32.parse endpoint_text with
+        | err _ -> serve broker sessions
+        | ok endpoint -> (
+          let target := held endpoint;
+          match vec.push target sessions with
+            | err _ -> fail (oom ())
+            | ok _ -> serve broker sessions
+        )
+      | _ -> match cut "U" (string.view message) with
         | some ("", endpoint_text) -> match u32.parse endpoint_text with
-          | err _ -> next ()
+          | err _ -> serve broker sessions
           | ok endpoint -> (
-            let target := held endpoint;
-            let _ := vec.push target sessions;
-            next ()
+            remove_session sessions endpoint 0;
+            serve broker sessions
           )
         | _ -> match cut "E" (string.view message) with
           | some ("", event) -> (
             broadcast sessions event 0;
-            next ()
+            serve broker sessions
           )
-          | _ -> next ()
+          | _ -> serve broker sessions
+
+let remove_session : mut (vec line) -> u32 -> u32 -> () / state, diverge :=
+  | sessions endpoint at when at < vec.len sessions -> match vec.at at sessions with
+    | some (held current) when current = endpoint -> (
+      let _ := vec.remove at sessions;
+      remove_session sessions endpoint at
+    )
+    | _ -> remove_session sessions endpoint (at + 1)
+  | _ _ _ -> ()
 
 let broadcast : mut (vec line) -> str -> u32 -> () / async, net, alloc, state, fail oom, diverge :=
-  | sessions event start -> loop start with
-    | at when at < vec.len sessions -> match vec.at at sessions with
-      | none -> next (at + 1)
-      | some endpoint -> match send endpoint (string.view "E${event}") with
-        | err _ -> (
-          let _ := vec.remove at sessions;
-          next at
-        )
-        | ok _ -> next (at + 1)
-    | _ -> ()
+  | sessions event at when at < vec.len sessions -> match vec.at at sessions with
+    | none -> broadcast sessions event (at + 1)
+    | some endpoint -> match send endpoint (string.view "E${event}") with
+      | err _ -> (
+        let _ := vec.remove at sessions;
+        broadcast sessions event at
+      )
+      | ok _ -> broadcast sessions event (at + 1)
+  | _ _ _ -> ()

@@ -1,6 +1,6 @@
-// Basic checks that malformed JSON is rejected before event access.
-let env.package.src.nostr.protocol.(event_is_valid, websocket_key_is_valid)
-let env.core.(bool.(bool), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), mem.(alloc, arena, provider), text.(str, string))
+// Basic protocol checks for event metadata and RFC 6455 client keys.
+let env.package.src.nostr.protocol.(event_id, event_integer_field, event_is_valid, event_kind, websocket_key_is_valid)
+let env.core.(array.(slice), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom, zero_divisor), num.(u32), option.(none, some), mem.(alloc, arena, provider), text.(bytes, str, string))
 let env.std.(encoding.json.(problem), process, testing.(expect, it, suite))
 
 let main :=
@@ -8,6 +8,16 @@ let main :=
     with it "rejects a malformed event object"
       let room := arena 65536
       expect "${event_is_valid room "{}"}" "false"
+    with it "reads event ids only from top-level JSON members"
+      expect "${top_level_id_is_selected "{\"extension\":{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"}" "true"
+    with it "decodes escaped event id fields and values"
+      expect "${escaped_id_is_normalized "{\"\\u0069d\":\"\\u0061aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"}" "true"
+    with it "rejects malformed ids before they enter an OK response"
+      expect "${event_id_is_rejected "{\"id\":\"x\",\"extra\":true}"}" "true"
+    with it "reads kinds only from top-level JSON members"
+      expect "${top_level_kind_is_selected "{\"extension\":{\"kind\":2},\"kind\":1}"}" "true"
+    with it "reads negative Unix timestamps from top-level event fields"
+      expect "${negative_timestamp_is_read "{\"created_at\":-1,\"extension\":{\"created_at\":50}}"}" "true"
     with it "accepts the RFC 6455 example client key"
       expect "${websocket_key_is_valid "dGhlIHNhbXBsZSBub25jZQ=="}" "true"
     with it "rejects a key that decodes to fewer than 16 bytes"
@@ -16,3 +26,28 @@ let main :=
       expect "${websocket_key_is_valid "dGhlIHNhbXBsZSBub25jZQ"}" "false"
     with it "rejects a malformed Base64 key"
       expect "${websocket_key_is_valid "dGhlIHNhbXBsZSBub25jZ!"}" "false"
+
+let top_level_id_is_selected : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> match event_id raw with
+    | some id -> decide_bool (string.view id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    | none -> false
+
+let escaped_id_is_normalized : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> match event_id raw with
+    | some id -> decide_bool (string.view id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    | none -> false
+
+let top_level_kind_is_selected : str -> bool :=
+  | raw -> match event_kind raw with
+    | some 1 -> true
+    | _ -> false
+
+let negative_timestamp_is_read : str -> bool :=
+  | raw -> match event_integer_field "created_at" raw with
+    | some value -> decide_bool (value = -1)
+    | _ -> false
+
+let event_id_is_rejected : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> match event_id raw with
+    | none -> true
+    | some _ -> false

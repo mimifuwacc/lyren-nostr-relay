@@ -1,6 +1,4 @@
 // Pure JSONL event parsing, ordering, and replacement logic.
-let env.package.src.nostr.protocol.(event_id, event_integer_field, event_kind, event_pubkey)
-
 let env.core.(
   arith.(div, mod),
   array.(slice),
@@ -35,6 +33,14 @@ let {pub} raw_events : list stored_event -> list string / alloc, fail oom :=
 
 let {pub} event_lines_for_initial : ref string -> list string / alloc, diverge, fail oom, fail zero_divisor :=
   | source -> raw_events (latest_events (sort_events (events_from_jsonl source)))
+
+let {pub} event_is_retained : ref string -> str -> bool / alloc, diverge, fail oom, fail zero_divisor :=
+  | source candidate -> retained_raw_event candidate (event_lines_for_initial source)
+
+let retained_raw_event : str -> ref (list string) -> bool :=
+  | candidate (cons (event, later)) -> same_text candidate (string.view event)
+      ∨ retained_raw_event candidate later
+  | _ _ -> false
 
 let {pub} stored_event := (
   id : string,
@@ -97,63 +103,78 @@ let merge_stored_events : u32 -> list stored_event -> list stored_event ->
 
 let collect_events :
   ref string -> u32 -> u32 -> list stored_event -> list stored_event / alloc, diverge, fail oom :=
-  | source offset remaining stored -> loop (offset, remaining, stored) with
-    | (_, 0, events) -> events
-    | (at, left, events) -> (
-      let tail := slice.drop at (str.bytes (string.view source));
-      match first (str.bytes "\n") tail with
-        | found line_length -> match str.from_utf8 (slice.take line_length tail) with
-          | err _ -> next (at + line_length + 1, left - 1, events)
-          | ok line -> match stored_event_from_line line with
-            | none -> next (at + line_length + 1, left - 1, events)
-            | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
-              let event := stored_event
-                (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw)
-              next (at + line_length + 1, left - 1, cons (event, events))
-        | _ -> match str.from_utf8 tail with
-          | err _ -> events
-          | ok line -> match stored_event_from_line line with
-            | none -> events
-            | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
-              cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), events)
-    )
+  | _ _ 0 stored -> stored
+  | source at remaining stored -> (
+    let tail := slice.drop at (str.bytes (string.view source));
+    match first (str.bytes "\n") tail with
+      | found line_length -> match str.from_utf8 (slice.take line_length tail) with
+        | err _ -> collect_events source (at + line_length + 1) (remaining - 1) stored
+        | ok line -> match stored_event_from_line line with
+          | none -> collect_events source (at + line_length + 1) (remaining - 1) stored
+          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+            let event := stored_event
+              (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw)
+            collect_events source (at + line_length + 1) (remaining - 1) (cons (event, stored))
+      | _ -> match str.from_utf8 tail with
+        | err _ -> stored
+        | ok line -> match stored_event_from_line line with
+          | none -> stored
+          | some (found_id, found_pubkey, found_kind, found_d, found_time, found_raw) ->
+            cons (stored_event (id := found_id, pubkey := found_pubkey, kind := found_kind, d := found_d, created_at := found_time, raw := found_raw), stored)
+  )
 
 let stored_event_from_line : str -> option (string, string, i64, string, i64, string) / alloc, fail oom :=
   | line -> (
     let checked := with attempt problem
-      match stored_event_fields line with
-        | none -> none
-        | some (created_at, kind) ->
-          stored_event_identity line created_at kind (stored_event_d line);
+      let value := json.parse line
+      stored_event_from_json value line;
     match checked with
     | err _ -> none
     | ok event -> event
   )
 
-let stored_event_fields : str -> option (i64, i64) / alloc, fail oom, fail problem :=
-  | line -> match (event_integer_field "created_at" line, event_kind line) with
-      | (some created_at, some kind) -> some (created_at, kind)
+let stored_event_from_json : ref json -> str -> option (string, string, i64, string, i64, string) / alloc, fail oom :=
+  | value line -> match stored_event_fields value with
+    | none -> none
+    | some (created_at, kind) ->
+      stored_event_identity value line created_at kind (stored_event_d value)
+
+let stored_event_fields : ref json -> option (i64, i64) :=
+  | value -> match (json.member "created_at" value, json.member "kind" value) with
+      | (some (json.whole created_at), some (json.whole kind)) -> some (created_at, kind)
       | _ -> none
 
-let stored_event_d : str -> string / alloc, fail oom, fail problem :=
-  | line -> d_tag (json.parse line)
+let stored_event_d : ref json -> string / alloc, fail oom :=
+  | value -> d_tag value
 
-let stored_event_identity : str -> i64 -> i64 -> string ->
+let stored_event_identity : ref json -> str -> i64 -> i64 -> string ->
     option (string, string, i64, string, i64, string) / alloc, fail oom :=
-  | line created_at kind d -> match event_pubkey line with
-    | none -> none
-    | some pubkey_bytes -> match event_id line with
-      | none -> none
-      | some id_bytes -> match (str.from_utf8 pubkey_bytes, str.from_utf8 id_bytes) with
-        | (ok pubkey, ok id) -> some (
-          string.copy id,
-          string.copy pubkey,
+  | value line created_at kind d -> match (json.member "pubkey" value, json.member "id" value) with
+    | (some (json.text pubkey), some (json.text id)) -> some (
+          string.copy (string.view id),
+          string.copy (string.view pubkey),
           kind,
           d,
           created_at,
           string.copy line
         )
-        | _ -> none
+    | _ -> none
+
+let {pub} event_is_duplicate : ref string -> str -> bool / alloc, diverge, fail oom :=
+  | source candidate -> (
+    let checked := with attempt problem
+      json.parse candidate;
+    match checked with
+    | err _ -> false
+    | ok event -> match json.member "id" event with
+      | some (json.text wanted) -> stored_id_exists (string.view wanted) (events_from_jsonl source)
+      | _ -> false
+  )
+
+let stored_id_exists : str -> ref (list stored_event) -> bool :=
+  | wanted (cons (event, later)) -> same_text wanted (string.view event.id)
+      ∨ stored_id_exists wanted later
+  | _ _ -> false
 
 let same_text : str -> str -> bool :=
   | left right when str.len left = str.len right -> match first (str.bytes left) (str.bytes right) with

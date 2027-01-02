@@ -1,10 +1,12 @@
 // NIP-11 HTTP and the first NIP-01 WebSocket command handlers.
-let env.package.src.nostr.protocol.(event_is_valid, event_id, event_integer_field, event_kind, event_pubkey, websocket_accept_digest, websocket_key_is_valid)
-let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.package.src.nostr.protocol.(event_id, event_is_valid, event_kind, websocket_accept_digest, websocket_key_is_valid)
+let env.package.src.nostr.storage.(event_is_duplicate, event_is_retained, event_lines_for_initial)
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.relay.commands.(command_name, event_body, subscription_id_is_valid)
-let env.package.src.relay.bus.(publish, register, run)
-let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_control_payload, encode_control_payload)
+let env.package.src.relay.bus.(publish, register, run, unregister)
+let env.package.src.relay.websocket_payload.(append_fragment_payload, decode_close_payload, decode_control_payload, encode_control_payload)
+let env.package.src.relay.http_headers.(ascii_lower_contains, ascii_lower_equal, header_has_token, header_value, request_line_is_http11)
+let env.package.src.relay.info.(relay_information)
 
 let env.core.(
   array.(slice, vec),
@@ -34,17 +36,16 @@ let env.std.(
 )
 
 let subscription := (id : string, filters : string)
-let relay_context := (publisher : line, workers : u32)
 let worker_input := (publisher : line, listener : ref tcp.listener)
 let answer_context := (publisher : line, header_room : u32)
 let websocket_message := (opcode : u8, fin : bool, payload : string)
 let websocket_action := (continue_reading : bool, graceful_close : bool)
 
-let save_event : str -> bytes -> result bool io_error / alloc, fail oom, fs.read, fs.write :=
-  | raw id -> match fs.create_dir_all ".data" with
+let save_event : str -> result bool io_error / alloc, diverge, fail oom, fs.read, fs.write :=
+  | raw -> match fs.create_dir_all ".data" with
     | err cause -> err cause
     | ok _ -> match fs.read_to_string ".data/relay-events.jsonl" with
-      | ok stored -> match event_already_stored (string.view stored) id with
+      | ok stored -> match event_is_duplicate stored raw with
         | true -> ok false
         | false -> append_event_record raw
       | err missing -> append_event_record raw
@@ -68,23 +69,21 @@ let main :=
       let publisher_id := match publisher with
         | held endpoint -> endpoint;
       let shared_publisher := held publisher_id;
-      let context := relay_context (publisher := shared_publisher, workers := 4);
       with scope 5
         let broker := spawn (future (run broker_inbox))
-        let server := tcp.listen "127.0.0.1" 8080 (serve context)
+        let server := tcp.listen "127.0.0.1" 8080 (serve shared_publisher)
         let _ := broker.await
         server
     )
 
 let serve :
-  relay_context -> ref tcp.listener -> u32 / async, net, fs.read, fs.write, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | context at -> match context with
-    | relay_context (publisher := publisher, workers := workers) -> (
+  line -> ref tcp.listener -> u32 / async, net, fs.read, fs.write, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
+  | publisher at -> (
     let a_input := worker_input (publisher := publisher, listener := at);
     let b_input := worker_input (publisher := publisher, listener := at);
     let c_input := worker_input (publisher := publisher, listener := at);
     let d_input := worker_input (publisher := publisher, listener := at);
-    with scope workers
+    with scope 4
       let a := spawn (future (worker a_input))
       let b := spawn (future (worker b_input))
       let c := spawn (future (worker c_input))
@@ -94,7 +93,7 @@ let serve :
       let _ := c.await
       let _ := d.await
       0
-    )
+  )
 
 let worker :
   worker_input -> () / async, net, fs.read, fs.write, state, alloc, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
@@ -148,56 +147,59 @@ let route :
         string.view
           "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
       )
-    | _ -> match first (str.bytes "Upgrade: websocket") (str.bytes request) with
-      | found _ -> match valid_websocket_request request with
+    | _ -> match header_value request "upgrade" with
+      | some _ -> match valid_websocket_request request with
         | true -> upgrade publisher peer request
         | false -> respond peer (
           string.view "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         )
-      | _ -> match first (str.bytes "application/nostr+json") (str.bytes request) with
-        | found _ ->
-          respond peer (
-            string.view
-              "HTTP/1.1 200 OK\r\nContent-Type: application/nostr+json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\n\r\n{\"name\":\"lyren-nostr-relay\",\"description\":\"Nostr relay written in Lyren\",\"supported_nips\":[1,11],\"software\":\"lyren-nostr-relay\",\"version\":\"0.1.0\"}"
-          )
-        | _ ->
-          respond peer (
-            string.view
-              "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
-          )
+      | none -> match header_value request "accept" with
+        | some accept -> match ascii_lower_contains (string.view accept) "application/nostr+json" with
+          | true ->
+            respond peer (
+              string.view
+                "HTTP/1.1 200 OK\r\nContent-Type: application/nostr+json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nConnection: close\r\n\r\n${relay_information}"
+            )
+          | false -> respond_plain_info peer
+        | none -> respond_plain_info peer
 
-let valid_websocket_request : str -> bool / alloc, state, fail bounds, fail oom, fail problem :=
+let respond_plain_info : ref tcp.stream -> result () io_error / async, net, diverge :=
+  | peer -> respond peer (
+    string.view
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
+  )
+
+let valid_websocket_request : str -> bool / alloc, state, fail bounds, fail oom, fail problem, diverge :=
   | request -> match (
     first (str.bytes "GET ") (str.bytes request),
-    first (str.bytes "Upgrade: websocket") (str.bytes request),
-    first (str.bytes "Connection: Upgrade") (str.bytes request),
-    first (str.bytes "Sec-WebSocket-Version: 13") (str.bytes request),
-    cut "Sec-WebSocket-Key: " request
+    request_line_is_http11 request,
+    header_value request "host",
+    header_value request "upgrade",
+    header_value request "connection",
+    header_value request "sec-websocket-version",
+    header_value request "sec-websocket-key"
   ) with
-    | (found 0, found _, found _, found _, some (_, key_header)) -> match cut "\r\n" key_header with
-      | some (key, _) -> websocket_key_is_valid key
-      | _ -> false
+    | (found 0, true, some host, some upgrade, some connection, some version, some key) ->
+      0 < str.len (string.view host)
+        ∧ header_has_token (string.view upgrade) "websocket"
+        ∧ header_has_token (string.view connection) "upgrade"
+        ∧ ascii_lower_equal (string.view version) "13"
+        ∧ websocket_key_is_valid (string.view key)
     | _ -> false
 
 let upgrade :
   line -> ref tcp.stream -> str ->
     result (
     ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | publisher peer request -> match cut "Sec-WebSocket-Key: " request with
-    | some (_, after_key) -> match cut "\r\n" after_key with
-      | some (key, _) ->
+  | publisher peer request -> match header_value request "sec-websocket-key" with
+    | some key ->
         (
-        let accept := websocket_accept_digest (string.view "${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        let accept := websocket_accept_digest (string.view "${string.view key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
         match respond peer (
           string.view "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n"
         ) with
           | err e -> err e
           | ok _  -> websocket_session publisher peer
-        )
-      | _ ->
-        respond peer (
-          string.view
-            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         )
     | _ ->
       respond peer (
@@ -229,6 +231,7 @@ let websocket_session_ready : line -> ref tcp.stream -> line -> line ->
     let fragments := mut (vec.empty_in room ())
     let incoming := websocket_reader publisher peer outgoing room frame 0 fragments
     let _ := close outgoing
+    let _ := unregister (ref publisher) outgoing
     let writing := match incoming with
       | ok true -> writer.await
       | _ -> (
@@ -369,7 +372,7 @@ let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) 
           | some ("", payload) -> (
             let control_room := arena 256;
             let control := mut (vec.empty_in control_room ());
-            match decode_control_payload payload control with
+            match decode_close_payload payload control with
               | false -> ok false
               | true -> match send_control peer 136 (vec.view control) with
                 | err cause -> err cause
@@ -514,98 +517,67 @@ let handle_event_line :
     | found _ -> queue_notice peer (string.view "event must use one JSON line")
     | _ -> match first (str.bytes "\r") (str.bytes raw) with
       | found _ -> queue_notice peer (string.view "event must use one JSON line")
-      | _ -> match validate_event room raw with
+      | _ -> match event_is_valid room raw with
         | false -> handle_invalid_event peer raw
-        | true -> match event_id raw with
-          | none -> queue_notice peer (string.view "malformed event id")
-          | some id -> handle_valid_event peer publisher raw id
+        | true -> match (event_id raw, event_kind raw) with
+          | (some id, some kind) -> handle_valid_event peer publisher raw (string.view id) kind
+          | _ -> queue_notice peer (string.view "malformed event id")
 
 let handle_invalid_event :
   ref line -> str ->
     result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
   | peer raw -> match event_id raw with
     | none -> queue_notice peer (string.view "malformed event id")
-    | some id -> send_ok_queued peer id false "invalid: event validation failed"
+    | some id -> send_ok_queued peer (string.view id) false "invalid: event validation failed"
 
-let send_ok_queued : ref line -> bytes -> bool -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
-  | outgoing id accepted reason -> match str.from_utf8 id with
-    | err _ -> queue_notice outgoing (string.view "malformed event id")
-    | ok identifier -> match accepted with
-      | true -> queue_text outgoing (string.view "[\"OK\",\"${identifier}\",true,\"${reason}\"]")
-      | false -> queue_text outgoing (string.view "[\"OK\",\"${identifier}\",false,\"${reason}\"]")
+let send_ok_queued : ref line -> str -> bool -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing id accepted reason -> match accepted with
+      | true -> queue_text outgoing (string.view "[\"OK\",\"${id}\",true,\"${reason}\"]")
+      | false -> queue_text outgoing (string.view "[\"OK\",\"${id}\",false,\"${reason}\"]")
 
 let handle_valid_event :
-  ref line -> line -> str -> bytes ->
-    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
-  | peer publisher raw id -> match is_ephemeral_event raw with
+  ref line -> line -> str -> str -> i64 ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | peer publisher raw id kind -> match is_ephemeral_event kind with
     | true -> match send_ok_queued peer id true "" with
       | err e -> err e
       | ok _ -> publish (ref publisher) raw
     | false -> persist_unseen_event peer publisher raw id
 
-let is_ephemeral_event : str -> bool / alloc, fail oom :=
-  | raw -> match event_kind raw with
-    | some kind -> 20000 ≤ kind ∧ kind < 30000
-    | none -> false
+let is_ephemeral_event : i64 -> bool :=
+  | kind -> 20000 ≤ kind ∧ kind < 30000
 
 let persist_unseen_event :
-  ref line -> line -> str -> bytes ->
-    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
+  ref line -> line -> str -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
   | peer publisher raw id -> match load_events () with
     | err _ -> persist_event peer publisher raw id
     | ok stored -> handle_stored_events peer publisher raw id stored
 
 let handle_stored_events :
-  ref line -> line -> str -> bytes -> string ->
-    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
-  | peer publisher raw id stored -> match event_already_stored (string.view stored) id with
+  ref line -> line -> str -> str -> string ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | peer publisher raw id stored -> match event_is_duplicate stored raw with
     | true -> send_ok_queued peer id true ""
     | false -> persist_event peer publisher raw id
 
 let persist_event :
-  ref line -> line -> str -> bytes ->
-    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, diverge :=
-  | peer publisher raw id -> match save_event raw id with
+  ref line -> line -> str -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | peer publisher raw id -> match save_event raw with
     | err _ -> send_ok_queued peer id false "error: event storage failed"
     | ok false -> send_ok_queued peer id true ""
     | ok true  -> match send_ok_queued peer id true "" with
       | err e -> err e
-      | ok _ -> publish (ref publisher) raw
+      | ok _ -> publish_persisted_event publisher raw
 
-let validate_event :
-  provider -> str -> bool / alloc, async, fs.read, fs.write, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | room raw -> event_is_valid room raw
-
-let byte_is : bytes -> u32 -> u8 -> bool :=
-  | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
-  | _ _ _ -> false
-
-let bytes_equal_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | left right _ _ count when count = 0 -> true
-  | left right a b count when a < slice.len left ∧ b < slice.len right ->
-    decide_bool (left[a] = right[b]) ∧ bytes_equal_at left right (a + 1) (b + 1) (count - 1)
-  | _ _ _ _ _ -> false
-
-let event_already_stored : str -> bytes -> bool :=
-  | data id -> event_exists_after data id 0 (str.len data)
-
-let event_exists_after : str -> bytes -> u32 -> u32 -> bool :=
-  | data id offset remaining when remaining = 0 -> false
-  | data id offset remaining -> (
-    let tail := slice.drop offset (str.bytes data);
-    match first (str.bytes "\n") tail with
-      | found line_length -> match str.from_utf8 (slice.take line_length tail) with
-        | err _ -> event_exists_after data id (offset + line_length + 1) (remaining - 1)
-        | ok line -> match event_id line with
-          | some prior when slice.len prior = slice.len id -> bytes_equal_at id prior 0 0 (slice.len id)
-            ∨ event_exists_after data id (offset + line_length + 1) (remaining - 1)
-          | _ -> event_exists_after data id (offset + line_length + 1) (remaining - 1)
-      | _ -> match str.from_utf8 tail with
-        | err _ -> false
-        | ok line -> match event_id line with
-          | some prior when slice.len prior = slice.len id -> bytes_equal_at id prior 0 0 (slice.len id)
-          | _ -> false
-  )
+let publish_persisted_event : line -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | publisher raw -> match load_events () with
+    | err _ -> publish (ref publisher) raw
+    | ok stored -> match event_is_retained stored raw with
+      | true -> publish (ref publisher) raw
+      | false -> ok ()
 
 let handle_request :
   ref tcp.stream -> mut (vec subscription) -> str ->
@@ -613,31 +585,53 @@ let handle_request :
     ) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer subscriptions payload -> match request_parts payload with
     | none -> send_notice peer "malformed REQ command"
-    | some (subscription, filters) -> match filters_are_valid (string.view filters) with
-      | false -> send_closed peer subscription "invalid: unsupported or malformed REQ filters"
-      | true -> match load_events () with
-        | err _ -> complete_request peer subscriptions subscription filters
-        | ok data -> (
-          let filter_text := string.view filters;
-          let found := event_lines_for_initial data;
-          match send_subscription_events peer subscription (initial_filter_states filter_text) found with
-            | err e -> err e
-            | ok _  -> complete_request peer subscriptions subscription filters
+    | some (subscription, filters) -> match subscription_id_is_valid (string.view subscription) with
+      | false -> send_closed peer subscription "invalid: subscription id must be 1 to 64 characters"
+      | true -> match filters_are_valid (string.view filters) with
+        | false -> send_closed peer subscription "invalid: unsupported or malformed REQ filters"
+        | true -> (
+          remember_subscription subscriptions (string.view subscription) (string.view filters);
+          match load_events () with
+          | err _ -> (
+            remove_subscription subscriptions (string.view subscription);
+            send_closed peer subscription "error: event storage failed"
+          )
+          | ok data -> (
+            let filter_text := string.view filters;
+            let found := event_lines_for_initial data;
+            match send_subscription_events peer subscription (initial_filter_states filter_text) found with
+              | err e -> err e
+              | ok _  -> complete_request peer subscription
+          )
         )
 
-let complete_request : ref tcp.stream -> mut (vec subscription) -> string -> string ->
-    result () io_error / async, net, alloc, state, diverge :=
-  | peer subscriptions id filters -> match send_eose peer id with
+let complete_request : ref tcp.stream -> string ->
+    result () io_error / async, net, alloc, diverge :=
+  | peer id -> match send_eose peer id with
     | err e -> err e
-    | ok _ -> (remember_subscription subscriptions id filters; ok ())
+    | ok _ -> ok ()
 
-let remember_subscription : mut (vec subscription) -> string -> string -> () / alloc, state, diverge :=
+let remember_subscription : mut (vec subscription) -> str -> str -> () / alloc, state, fail oom, diverge :=
   | subscriptions id filters -> (
-    remove_subscription subscriptions (string.view id);
-    let entry := subscription (id := id, filters := filters);
-    let _ := vec.push entry subscriptions;
-    ()
+    let needed := match has_subscription subscriptions id 0 with
+      | true -> vec.len subscriptions
+      | false -> vec.len subscriptions + 1;
+    match vec.reserve needed subscriptions with
+      | err _ -> fail (oom ())
+      | ok _ -> (
+        remove_subscription subscriptions id;
+        let entry := subscription (id := string.copy id, filters := string.copy filters);
+        match vec.push entry subscriptions with
+          | err _ -> fail (oom ())
+          | ok _ -> ()
+      )
   )
+
+let has_subscription : ref (vec subscription) -> str -> u32 -> bool :=
+  | subscriptions id at when at < vec.len subscriptions -> match vec.at at subscriptions with
+    | some current when string.view current.id = id -> true
+    | _ -> has_subscription subscriptions id (at + 1)
+  | _ _ _ -> false
 
 let remove_subscription : mut (vec subscription) -> str -> () / state, diverge :=
   | subscriptions id -> remove_subscription_at subscriptions id 0
@@ -673,7 +667,7 @@ let request_parts : str -> option (string, string) / alloc, fail oom, fail probl
   | payload -> (
     let command := json.parse payload;
     match command with
-      | json.items (cons (json.text "REQ", cons (json.text id, filters))) when subscription_id_is_valid (string.view id) ->
+      | json.items (cons (json.text "REQ", cons (json.text id, filters))) ->
         some (json.encode (json.text id), json.encode (json.items filters))
       | _ -> none
   )

@@ -1,6 +1,6 @@
 // Byte-safe encoding for WebSocket control payloads carried through text channels.
-let env.core.(arith.(div), array.(slice, vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut, provider), num.(u8, u32), option.(none, option, some), text.(bytes, str, string))
-let env.std.(encoding.hex.(encode, lower), vec, vec.(push))
+let env.core.(arith.(div), array.(slice, vec), bool.(bool, decide_bool, false, true), effect.(diverge, fail, state), failure.(bounds, oom), mem.(alloc, arena, mut, provider), num.(u8, u32), option.(none, option, some), result.(err, ok), text.(bytes, str, string))
+let env.std.(encoding.hex.(encode, lower), slice.(drop), vec, vec.(push))
 
 let {pub} encode_control_payload : bytes -> string / alloc, fail oom :=
   | payload -> encode lower payload
@@ -9,6 +9,32 @@ let {pub} decode_control_payload : str -> mut (vec u8) -> bool / alloc, state, f
   | payload output -> match str.len payload & 1 with
     | 0 -> decode_control_bytes (str.bytes payload) 0 (str.len payload) output
     | _ -> false
+
+// A WebSocket close frame may have no code, or a legal code followed by UTF-8 reason text.
+let {pub} websocket_close_payload_is_valid : bytes -> bool / alloc, fail oom :=
+  | payload when slice.len payload = 0 -> true
+  | payload when slice.len payload = 1 -> false
+  | payload -> (
+    let status := u32 payload[0] * 256 + u32 payload[1];
+    match valid_websocket_close_status status with
+      | false -> false
+      | true -> match str.from_utf8 (drop 2 payload) with
+        | ok _ -> true
+        | err _ -> false
+  )
+
+// Decode the text-channel form of a close payload and validate its code and reason.
+let {pub} decode_close_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=
+  | encoded output -> match decode_control_payload encoded output with
+    | true -> websocket_close_payload_is_valid (vec.view output)
+    | false -> false
+
+let valid_websocket_close_status : u32 -> bool :=
+  | status when status = 1000 ∨ status = 1001 ∨ status = 1002 ∨ status = 1003
+      ∨ status = 1007 ∨ status = 1008 ∨ status = 1009 ∨ status = 1010
+      ∨ status = 1011 ∨ status = 1012 ∨ status = 1013 ∨ status = 1014 -> true
+  | status when 3000 ≤ status ∧ status ≤ 4999 -> true
+  | _ -> false
 
 // Append one UTF-8 text-message fragment, decoded from its channel-safe hex form.
 let {pub} append_fragment_payload : str -> mut (vec u8) -> bool / alloc, state, fail oom, fail bounds, diverge :=

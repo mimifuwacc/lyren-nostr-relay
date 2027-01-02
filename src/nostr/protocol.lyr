@@ -13,12 +13,11 @@ let env.core.(
 )
 let env.std.(
   encoding.json,
-  encoding.json.(encode, items, json, member, parse, problem, text, whole),
+  encoding.json.(encode, items, json, member, members, parse, problem, text, whole),
   encoding.base64, encoding.base64.(into, standard, base64_problem := problem),
   list.(cons, list, nil),
   slice,
   slice.(drop, take),
-  text.(cut),
   vec,
 )
 
@@ -69,6 +68,14 @@ let read_event :
 let finish_event :
   ref json -> str ->
     option event / alloc, fail oom, state, fail bounds, diverge, fail problem, fail zero_divisor :=
+  | value source -> match value with
+    | json.members fields -> match event_field_names_are_unique fields with
+      | true -> finish_event_fields value source
+      | false -> none
+    | _ -> none
+
+let finish_event_fields : ref json -> str ->
+    option event / alloc, fail oom, state, fail bounds, diverge, fail problem, fail zero_divisor :=
   | value source ->
     match (
       text_field value "id",
@@ -94,6 +101,21 @@ let finish_event :
           )
         | _ -> none
       | _ -> none
+
+let event_field_names_are_unique : ref (list (string, json)) -> bool :=
+  | fields -> field_name_count "id" fields ≤ 1
+      ∧ field_name_count "pubkey" fields ≤ 1
+      ∧ field_name_count "created_at" fields ≤ 1
+      ∧ field_name_count "kind" fields ≤ 1
+      ∧ field_name_count "tags" fields ≤ 1
+      ∧ field_name_count "content" fields ≤ 1
+      ∧ field_name_count "sig" fields ≤ 1
+
+let field_name_count : str -> ref (list (string, json)) -> u32 :=
+  | wanted nil -> 0
+  | wanted (cons ((name, _), later)) -> match decide_bool (string.view name = wanted) with
+    | true -> 1 + field_name_count wanted later
+    | false -> field_name_count wanted later
 
 let finish_valid_event : ref json -> str -> string -> string -> i64 -> i64 -> ref json -> string -> string ->
     option event / alloc, state, fail bounds, diverge, fail oom, fail problem, fail zero_divisor :=
@@ -132,7 +154,6 @@ let valid_event_fields : ref string -> ref string -> ref string -> i64 -> i64 ->
     decide_bool (str.len (string.view id) = 64)
       ∧ decide_bool (str.len (string.view pubkey) = 64)
       ∧ decide_bool (str.len (string.view signature) = 128)
-      ∧ decide_bool (0 ≤ created_at)
       ∧ decide_bool (0 ≤ kind)
       ∧ decide_bool (kind ≤ 65535)
       ∧ lower_hex (str.bytes (string.view id)) 0
@@ -184,112 +205,75 @@ let lower_hex : bytes -> u32 -> bool :=
     | _ -> false
   | _ _ -> false
 
-let {pub} event_id : str -> option bytes :=
-  | raw -> event_id_after raw (str.len raw)
+let {pub} event_id : str -> option string / alloc, fail oom, fail problem :=
+  | raw -> (
+    let checked := with attempt problem
+      json.parse raw;
+    match checked with
+    | err _ -> none
+    | ok value -> match json.member "id" value with
+      | some (json.text identifier) -> match string.view identifier with
+        | id when decide_bool (str.len id = 64) ∧ lower_hex (str.bytes id) 0 -> some (string.copy id)
+        | _ -> none
+      | _ -> none
+  )
 
-let {pub} event_kind : str -> option i64 / alloc, fail oom :=
+let {pub} event_kind : str -> option i64 :=
   | raw -> event_integer_field "kind" raw
 
-let {pub} event_integer_field : str -> str -> option i64 / alloc, fail oom :=
-  | name raw -> event_integer_after name raw (str.len raw)
-
-let event_integer_after : str -> str -> u32 -> option i64 / alloc, fail oom :=
-  | _ _ left when left = 0 -> none
-  | name raw left -> match cut (string.view "\"${name}\"") raw with
+let {pub} event_integer_field : str -> str -> option i64 :=
+  | name raw -> match find_top_level_member (str.bytes raw) (str.bytes name) 0 0 (slice.len (str.bytes raw)) with
+    | some at -> event_number (str.bytes raw) at (slice.len (str.bytes raw) - at)
     | none -> none
-    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
-      | some 123 -> match event_number_colon after_name with
-        | some value -> some value
-        | none -> event_integer_after name after_name (left - 1)
-      | some 44 -> match event_number_colon after_name with
-        | some value -> some value
-        | none -> event_integer_after name after_name (left - 1)
-      | _ -> event_integer_after name after_name (left - 1)
-
-let event_number_colon : str -> option i64 :=
-  | after_name -> (
-    let data := str.bytes after_name;
-    let at := skip_json_space data 0;
-    match byte_is data at 58 with
-      | false -> none
-      | true -> (
-        let value_at := skip_json_space data (at + 1);
-        event_number data value_at (slice.len data - value_at) 0
-      )
-  )
-
-let event_number : bytes -> u32 -> u32 -> i64 -> option i64 :=
-  | data at left value when left = 0 -> some value
-  | data at left value when at < slice.len data -> match data[at] with
-    | digit when 48 ≤ digit ∧ digit ≤ 57 ->
-      event_number data (at + 1) (left - 1) (value * 10 + i64 digit - 48)
-    | 32 -> some value
-    | 9 -> some value
-    | 10 -> some value
-    | 13 -> some value
-    | 44 -> some value
-    | 125 -> some value
-    | _ -> none
-  | _ _ _ _ -> none
-
-let event_id_after : str -> u32 -> option bytes :=
-  | raw left when left = 0 -> none
-  | raw left -> match cut "\"id\"" raw with
-    | none -> none
-    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
-      | some 123 -> match event_field_colon after_name with
-        | some id -> some id
-        | none -> event_id_after after_name (left - 1)
-      | some 44 -> match event_field_colon after_name with
-        | some id -> some id
-        | none -> event_id_after after_name (left - 1)
-      | _ -> event_id_after after_name (left - 1)
 
 let {pub} event_pubkey : str -> option bytes :=
-  | raw -> event_pubkey_after raw (str.len raw)
+  | raw -> event_string_field "pubkey" raw
 
-let event_pubkey_after : str -> u32 -> option bytes :=
-  | raw left when left = 0 -> none
-  | raw left -> match cut "\"pubkey\"" raw with
-    | none -> none
-    | some (before, after_name) -> match last_nonspace (str.bytes before) (str.len before) with
-      | some 123 -> match event_field_colon after_name with
-        | some pubkey -> some pubkey
-        | none -> event_pubkey_after after_name (left - 1)
-      | some 44 -> match event_field_colon after_name with
-        | some pubkey -> some pubkey
-        | none -> event_pubkey_after after_name (left - 1)
-      | _ -> event_pubkey_after after_name (left - 1)
-
-let event_field_colon : str -> option bytes :=
-  | after_name -> (
-    let data := str.bytes after_name;
-    let at := skip_json_space data 0;
-    match byte_is data at 58 with
+let event_string_field : str -> str -> option bytes :=
+  | name raw -> match find_top_level_member (str.bytes raw) (str.bytes name) 0 0 (slice.len (str.bytes raw)) with
+    | some at when at < slice.len (str.bytes raw) -> match byte_is (str.bytes raw) at 34 with
+      | true -> match json_string_end (str.bytes raw) (at + 1) (slice.len (str.bytes raw) - at - 1) with
+        | some end_at -> some (slice.take (end_at - at - 1) (slice.drop (at + 1) (str.bytes raw)))
+        | _ -> none
       | false -> none
-      | true -> (
-        let value_at := skip_json_space data (at + 1);
-        match quoted_id_start data value_at with
-          | none -> none
-          | some start -> some (slice.take 64 (slice.drop (start + 1) data))
-      )
-  )
+    | _ -> none
 
-let last_nonspace : bytes -> u32 -> option u8 :=
-  | data at when at = 0 -> none
-  | data at when 0 < at ∧ at - 1 < slice.len data -> match data[at - 1] with
-    | 32 -> last_nonspace data (at - 1)
-    | 9 -> last_nonspace data (at - 1)
-    | 10 -> last_nonspace data (at - 1)
-    | 13 -> last_nonspace data (at - 1)
-    | byte -> some byte
-  | _ _ -> none
+let find_top_level_member : bytes -> bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | data wanted at depth left when left = 0 -> none
+  | data wanted at depth left when at < slice.len data -> match data[at] with
+    | 34 -> match json_string_end data (at + 1) (slice.len data - at - 1) with
+      | some end_at -> match depth with
+        | 1 when bytes_match_at data wanted (at + 1) 0 (end_at - at - 1) -> (
+          let after_key := skip_json_space data (end_at + 1);
+          match byte_is data after_key 58 with
+          | true -> some (skip_json_space data (after_key + 1))
+          | false -> find_top_level_member data wanted (end_at + 1) depth (left - 1)
+        )
+        | _ -> find_top_level_member data wanted (end_at + 1) depth (left - 1)
+      | none -> none
+    | 123 -> find_top_level_member data wanted (at + 1) (depth + 1) (left - 1)
+    | 91 -> find_top_level_member data wanted (at + 1) (depth + 1) (left - 1)
+    | 125 when depth = 1 -> none
+    | 125 when depth = 0 -> none
+    | 125 -> find_top_level_member data wanted (at + 1) (depth - 1) (left - 1)
+    | 93 when depth = 0 -> none
+    | 93 -> find_top_level_member data wanted (at + 1) (depth - 1) (left - 1)
+    | _ -> find_top_level_member data wanted (at + 1) depth (left - 1)
+  | _ _ _ _ _ -> none
 
-let quoted_id_start : bytes -> u32 -> option u32 :=
-  | data at when at < slice.len data -> match data[at] with
+let json_string_end : bytes -> u32 -> u32 -> option u32 :=
+  | data at left when left = 0 -> none
+  | data at left when at < slice.len data -> match data[at] with
     | 34 -> some at
-    | _  -> none
-  | _ _ -> none
+    | 92 when 1 < left ∧ at + 1 < slice.len data -> json_string_end data (at + 2) (left - 2)
+    | _ -> json_string_end data (at + 1) (left - 1)
+  | _ _ _ -> none
+
+let bytes_match_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ wanted _ matched left when left = 0 -> decide_bool (matched = slice.len wanted)
+  | data wanted at matched left when at < slice.len data ∧ matched < slice.len wanted ->
+    decide_bool (data[at] = wanted[matched]) ∧ bytes_match_at data wanted (at + 1) (matched + 1) (left - 1)
+  | _ _ _ _ _ -> false
 
 let skip_json_space : bytes -> u32 -> u32 :=
   | data at -> match at with
@@ -300,3 +284,33 @@ let skip_json_space : bytes -> u32 -> u32 :=
 let byte_is : bytes -> u32 -> u8 -> bool :=
   | data at wanted when at < slice.len data -> decide_bool (data[at] = wanted)
   | _ _ _ -> false
+
+let event_number : bytes -> u32 -> u32 -> option i64 :=
+  | data at left -> match byte_is data at 45 with
+    | true when left > 1 -> event_number_digits data (at + 1) (left - 1) 0 true false
+    | true -> none
+    | false -> event_number_digits data at left 0 false false
+
+let event_number_digits : bytes -> u32 -> u32 -> i64 -> bool -> bool -> option i64 :=
+  | data at left value negative seen when left = 0 -> match seen with
+    | true -> signed_event_number value negative
+    | false -> none
+  | data at left value negative seen when at < slice.len data -> match data[at] with
+    | digit when 48 ≤ digit ∧ digit ≤ 57 ->
+      event_number_digits data (at + 1) (left - 1) (value * 10 + i64 digit - 48) negative true
+    | 32 -> event_number_result value negative seen
+    | 9 -> event_number_result value negative seen
+    | 10 -> event_number_result value negative seen
+    | 13 -> event_number_result value negative seen
+    | 44 -> event_number_result value negative seen
+    | 125 -> event_number_result value negative seen
+    | _ -> none
+  | _ _ _ _ _ _ -> none
+
+let event_number_result : i64 -> bool -> bool -> option i64 :=
+  | value negative true -> signed_event_number value negative
+  | _ _ _ -> none
+
+let signed_event_number : i64 -> bool -> option i64 :=
+  | value true -> some (0 - value)
+  | value false -> some value

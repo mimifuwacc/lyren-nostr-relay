@@ -1,0 +1,12 @@
+// Validate the advertised NIP-11 relay metadata.
+let env.package.src.relay.info.(relay_information)
+let env.core.(bool.(bool, decide_bool), text.(str, string))
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "advertises a project URL, implemented NIPs and enforced limits"
+      expect "${relay_info_is_valid ()}" "true"
+
+let relay_info_is_valid : () -> bool :=
+  | () -> decide_bool (relay_information = string.view "{\"name\":\"lyren-nostr-relay\",\"description\":\"Nostr relay written in Lyren\",\"supported_nips\":[1,11],\"software\":\"https://github.com/mimifuwacc/lyren-nostr-relay\",\"version\":\"0.1.0\",\"limitation\":{\"max_message_length\":131072,\"max_subid_length\":64}}")

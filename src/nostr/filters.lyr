@@ -88,7 +88,8 @@ let filter_field_is_valid : str -> ref json -> bool :=
   | name value when name = "ids" ∨ name = "authors" ∨ name = "#e" ∨ name = "#p" ->
     exact_hex_json_array value
   | name value when name = "kinds" -> kind_json_array value
-  | name value when name = "since" ∨ name = "until" ∨ name = "limit" -> nonnegative_json_integer value
+  | name value when name = "since" ∨ name = "until" -> json_integer value
+  | name value when name = "limit" -> nonnegative_json_integer value
   | name value when single_letter_tag_filter name -> text_json_array value
   | _ _ -> false
 
@@ -121,6 +122,10 @@ let kind_json_values_are_valid : ref (list json) -> bool :=
 
 let nonnegative_json_integer : ref json -> bool :=
   | json.whole value -> decide_bool (0 ≤ value)
+  | _ -> false
+
+let json_integer : ref json -> bool :=
+  | json.whole _ -> true
   | _ -> false
 
 let exact_hex_values_are_valid : ref (list json) -> bool :=

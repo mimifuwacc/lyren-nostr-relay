@@ -1,5 +1,5 @@
 // JSONL parsing and replacement behavior for stored events.
-let env.package.src.nostr.storage.(events_from_jsonl, latest_events, sort_events, stored_event)
+let env.package.src.nostr.storage.(event_is_duplicate, events_from_jsonl, latest_events, sort_events, stored_event)
 let env.core.(bool.(bool, decide_bool, false, true), effect.(fail), failure.(oom), mem.(alloc, ref), num.(u32), text.(str, string))
 let env.std.(list, list.(list, cons, nil), testing.(expect, it, suite))
 
@@ -9,6 +9,8 @@ let main :=
       expect "${empty (events_from_jsonl (string.copy ""))}" "true"
     with it "skips malformed JSONL records"
       expect "${count (events_from_jsonl (string.copy "{broken}\n{\"id\":\"valid\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}"))}" "1"
+    with it "matches duplicate ids after JSON string escape decoding"
+      expect "${event_is_duplicate (duplicate_log ()) (escaped_duplicate ())}" "true"
     with it "deduplicates event ids already present in the log"
       expect "${count (latest_events (sort_events (events_from_jsonl (string.copy "{\"id\":\"same\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}\n{\"id\":\"same\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}"))))}" "1"
     with it "replaces equivalent escaped d tag values"
@@ -31,3 +33,8 @@ let count : ref (list a) -> u32 :=
 let keeps_lowest_id : ref (list stored_event) -> bool :=
   | cons (event, _) -> decide_bool (string.view event.id = "0000000000000000000000000000000000000000000000000000000000000000")
   | _ -> false
+
+let duplicate_log :=
+  | () -> string.copy "{\"id\":\"same\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}"
+let escaped_duplicate :=
+  | () -> "{\"id\":\"s\\u0061me\",\"pubkey\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":1,\"created_at\":1}"

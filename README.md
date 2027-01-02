@@ -6,6 +6,8 @@ A Nostr relay implemented in Lyren.
 
 - `src/relay/relay.lyr` owns the listener, HTTP/WebSocket flow, socket writes, and filesystem-backed persistence.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
+- `src/relay/http_headers.lyr` reads HTTP headers without case-sensitive field-name assumptions.
+- `src/relay/info.lyr` defines the NIP-11 relay information document.
 - `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
 - `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
@@ -35,11 +37,16 @@ Malformed JSONL records are skipped when the log is read.
 
 ## Protocol support
 
-The server serves NIP-11 relay information, responds to CORS preflight
+The server serves NIP-11 relay information with its project homepage, supported
+NIPs, and the enforced message and subscription ID limits. It responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
 and `CLOSE` messages. It validates that `Sec-WebSocket-Key` decodes to the
 required 16-byte nonce. It checks event IDs against the canonical NIP-01
-serialization, verifies BIP-340 signatures, and persists accepted events
+serialization, verifies BIP-340 signatures, rejects duplicate standard event
+fields, and reads identifiers and numeric metadata only from top-level JSON
+members. JSON escapes in identifier names and values are decoded before ID
+validation and `OK` replies; only 64-character lowercase hexadecimal IDs can
+enter an `OK` response. It persists accepted events
 before sending `OK`. Duplicate persistent events are acknowledged without
 being appended again. Rejected events with a readable event ID receive an
 `OK` response with `false` and a rejection reason.
@@ -52,13 +59,15 @@ filter use AND semantics, array values use OR semantics, and multiple filter
 objects use OR semantics. Each filter's `limit` is applied independently during
 the initial query. Results are ordered newest first, with event ID as the
 tie-breaker. Replaceable events are reduced to the latest event per replacement
-key, and ephemeral events are acknowledged without being persisted. Matching
-persisted events are sent before `EOSE`. A `REQ` with an empty filter list,
+key for historical queries and live delivery, and ephemeral events are
+acknowledged without being persisted. Matching persisted events are sent before
+`EOSE`. A `REQ` with an empty filter list,
 unsupported filter keys, malformed field values, or invalid exact identifier
 filters is rejected with `CLOSED`.
 
-WebSocket Ping payloads are preserved as bytes in Pong replies, and Close frames
-are echoed before the connection ends. A subscription stays active after `EOSE`,
+WebSocket Ping payloads are preserved as bytes in Pong replies. Close frames
+validate status codes and UTF-8 reason text, then are echoed before the connection
+ends. A subscription stays active after `EOSE`,
 accepts matching new events posted over the same connection or another connected
 session, and can be cancelled with `CLOSE`. Each session has one writer that
 serializes command replies, control frames, and live events. Fragmented text
@@ -66,7 +75,7 @@ messages are assembled before UTF-8 validation, and Ping frames may be handled
 between fragments. Non-IPv4 listener configuration remains incomplete.
 
 The source passes `lyr check` and the protocol, crypto, filter, storage, command,
-and WebSocket payload suites. The current Lyren Coda backend fails to generate the full relay
+WebSocket payload, and NIP-11 information suites. The current Lyren Coda backend fails to generate the full relay
 binary for the Linux target with `unsupported expression`, and does not support
 the relay's network effect for the macOS target. The full runtime behavior has
 not yet been verified against a generated relay binary.
