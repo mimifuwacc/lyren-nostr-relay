@@ -31,6 +31,16 @@ let main :=
       expect "${websocket_request_is_valid whitespace_host_handshake}" "false"
     with it "rejects a path in the Host authority"
       expect "${websocket_request_is_valid path_host_handshake}" "false"
+    with it "rejects user information in the Host authority"
+      expect "${websocket_request_is_valid userinfo_host_handshake}" "false"
+    with it "rejects a query in the Host authority"
+      expect "${websocket_request_is_valid query_host_handshake}" "false"
+    with it "rejects a fragment in the Host authority"
+      expect "${websocket_request_is_valid fragment_host_handshake}" "false"
+    with it "rejects an invalid port in the Host authority"
+      expect "${websocket_request_is_valid invalid_port_host_handshake}" "false"
+    with it "accepts a hostname with a port"
+      expect "${websocket_request_is_valid port_host_handshake}" "true"
     with it "accepts a bracketed IPv6 Host authority"
       expect "${websocket_request_is_valid ipv6_host_handshake}" "true"
 
@@ -59,5 +69,15 @@ let non_get_handshake := "POST / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: web
 let whitespace_host_handshake := "GET / HTTP/1.1\r\nHost: relay .example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
 
 let path_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example/path\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let userinfo_host_handshake := "GET / HTTP/1.1\r\nHost: user@relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let query_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example?query\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let fragment_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example#fragment\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let invalid_port_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example:invalid\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let port_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example:8080\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
 
 let ipv6_host_handshake := "GET / HTTP/1.1\r\nHost: [::1]:8080\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"

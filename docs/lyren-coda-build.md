@@ -1,6 +1,6 @@
 # Lyren Coda build investigation
 
-The ten declared test suites pass (133 cases), and the project-wide `lyr check`
+The eleven declared test suites pass (152 cases), and the project-wide `lyr check`
 completes without warnings. With the current pinned Lyren snapshot, the x64
 Linux Coda build fails with `unsupported expression` in the WebSocket session
 dependency path. The default Apple Silicon package build reports
@@ -93,6 +93,12 @@ Simple controls for a one-child scope, a TCP write task, and a mutable vector
 that remains live across an await build independently. The failure therefore
 needs more than any one of those constructs by itself. No upstream Lyren issue
 has been filed from this workspace.
+
+The relay's WebSocket opening-handshake validator now checks the `Host` value
+with Lyren's standard URL parser. Its focused suite covers malformed whitespace,
+path, user information, query, fragment, and port values, as well as valid
+hostname ports and bracketed IPv6. These checks build through Coda; they do not
+change the separate `websocket_session_ready` failure in the full relay.
 
 ## Interpreter limit
 

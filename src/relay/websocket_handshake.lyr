@@ -1,7 +1,8 @@
 // Validate an HTTP/1.1 WebSocket opening handshake.
 let env.package.src.nostr.protocol.(websocket_key_is_valid)
 let env.package.src.relay.http_headers.(ascii_lower_equal, header_count, header_has_token, header_value, request_line_is_http11)
-let env.core.(array.(slice), bool.(bool, false, true), effect.(diverge, fail), failure.(bounds, oom), mem.(alloc), num.(u32), option.(some), text.(bytes, str, string))
+let env.core.(array.(slice), bool.(bool, decide_bool, false, true), effect.(attempt, diverge, fail), failure.(bounds, oom), mem.(alloc, ref), num.(u32), option.(none, some), result.(err, ok), text.(bytes, str, string))
+let env.std.net.url
 let env.std.(slice, slice.(take), text.rules.substrings.(first, found))
 
 let {pub} websocket_request_is_valid : str -> bool / alloc, fail oom, diverge :=
@@ -41,17 +42,20 @@ let request_target_is_valid : bytes -> u32 -> u32 -> bool :=
     | _ -> request_target_is_valid data (at + 1) end
   | _ _ _ -> false
 
-let host_value_is_valid : str -> bool :=
-  | value -> visible_host_bytes (str.bytes value) 0
-
-let visible_host_bytes : bytes -> u32 -> bool :=
-  | data at when at = slice.len data -> 0 < at
-  | data at when at < slice.len data -> match data[at] with
-    | byte when byte < 33 ∨ byte > 126 -> false
-    | 35 -> false
-    | 47 -> false
-    | 63 -> false
-    | 64 -> false
-    | 92 -> false
-    | _ -> visible_host_bytes data (at + 1)
-  | _ _ -> false
+let host_value_is_valid : str -> bool / alloc, fail oom :=
+  | value -> (
+    let source := "http://${value}/";
+    match with (attempt url.problem) (url.parse (string.view (ref source))) with
+      | ok parsed -> match parsed.server with
+        | some authority -> match authority.user with
+          | none -> decide_bool (0 < str.len authority.host)
+              ∧ decide_bool (parsed.path = "/")
+              ∧ match parsed.query with
+                | none -> match parsed.fragment with
+                  | none -> true
+                  | _ -> false
+                | _ -> false
+          | _ -> false
+        | none -> false
+      | err _ -> false
+  )
