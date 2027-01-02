@@ -3,8 +3,8 @@
     "lyren-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1798817888,
-        "narHash": "sha256-yqccs+7z6XfVGlB3mW7LV39p6CEtszCm0ru/O9BpR48=",
+        "lastModified": 1798872493,
+        "narHash": "sha256-BBxqBGs4iPvamzYQ577UsCW5HLMb9Jr/lP+bwrsBEFo=",
         "type": "tarball",
         "url": "https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz"
       },

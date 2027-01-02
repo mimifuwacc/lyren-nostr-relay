@@ -149,7 +149,7 @@ let respond_plain_info : ref tcp.stream -> result () io_error / async, net, dive
       "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nNostr relay. Request NIP-11 information with Accept: application/nostr+json.\n"
   )
 
-let valid_websocket_request : str -> bool / alloc, state, fail bounds, fail oom, fail problem, diverge :=
+let valid_websocket_request : str -> bool / alloc, fail bounds, fail oom, fail problem, diverge :=
   | request -> match (
     first (str.bytes "GET ") (str.bytes request),
     request_line_is_http11 request,

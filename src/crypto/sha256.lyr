@@ -98,7 +98,7 @@ let append_length : u32 -> u64 -> mut (vec u8) -> () / alloc, state, fail oom, d
     append_length (byte + 1) bit_length message
   )
 
-let init_state : mut (vec u32) -> () / alloc, state, fail oom, diverge :=
+let init_state : mut (vec u32) -> () / alloc, state :=
   | state -> (
     let _ := vec.push 0x6a09e667 state;
     let _ := vec.push 0xbb67ae85 state;

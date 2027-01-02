@@ -1,11 +1,12 @@
 # Lyren Coda build investigation
 
-The declared test suites pass, but the integrated relay source check reaches
-the standard library's `std/num/shortest.lyr` and stops with N20 before checking
-the full dependency graph. The x64 Linux Coda build currently fails with
-`unsupported expression@108490`. The failure is in the WebSocket session path.
-The generated expression has not yet been mapped back to a particular source
-expression. The default package build reports `unsupported effects@20216`.
+The ten declared test suites pass (129 cases), and the project-wide `lyr check`
+completes without warnings. With the current pinned Lyren snapshot, the x64
+Linux Coda build fails with `unsupported expression` in the WebSocket session
+dependency path. The default Apple Silicon package build reports
+`unsupported effects`. Diagnostic offsets change between Lyren snapshots, so
+this note records failure classes and probe results rather than treating
+offsets as stable identifiers.
 
 ## Minimal reproduction
 
@@ -31,20 +32,15 @@ module, the scoped subscriptions probe now builds, as do the plain scoped
 control, the same record type defined locally, and the import-only control.
 This removes one previously failing dependency combination.
 
-The current failing controls are broader. The scope plus event-ingest graph
-fails at `unsupported expression@10016`, while the scope plus filters, storage,
-protocol, commands, bus, and WebSocket output graph fails at
-`unsupported expression@6765`. Removing `protocol` from the latter graph makes
-it build. The broad event-ingest graph builds without a scope. In contrast, a
-minimal probe that imports only `event_ingest.handle_event_line` fails before
-Coda lowering with `N20` in Lyren's `std/num/shortest.lyr`, both with and
-without a scope. This is a separate failure mode and suggests that the import
-set matters, but it does not identify a source expression. Scoped imports of
-protocol or bus alone build. A scoped worker calling `tcp.write` and one
-calling `fs.read_to_string` build on their own. Lyren issue #9277 covers task
-behavior around handlers and providers in a scope and is closed with a
-specification change and cases. These probes do not establish a connection to
-that issue.
+The current failing controls are the scope plus event-ingest graph, the scope
+plus `handle_event_line`, and the scope plus the broad bus graph. Each fails
+with `unsupported expression`. The event-ingest graph without a scope, the
+scope plus subscriptions, the scope without subscriptions, and the bus graph
+without protocol build. A scoped worker calling `tcp.write` and one calling
+`fs.read_to_string` build on their own. These results show an interaction
+between some imported effectful graphs and scoped async code, but do not
+identify the exact unsupported source expression or establish a connection to
+Lyren issue #9277.
 
 The full relay has the same failure:
 
@@ -88,7 +84,7 @@ opening the listener:
 lyr exec --dialect full --native src/relay/relay.lyr
 ```
 
-It reports `unsupported effects@20216`. A request to `127.0.0.1:8080` after the
+It reports `unsupported effects`. A request to `127.0.0.1:8080` after the
 command exits cannot connect. This is consistent with the documented native
 target limitation for network sockets and does not replace verification with a
 Linux relay binary.

@@ -117,7 +117,7 @@ let accept_parameter_quality_is_zero : bytes -> u32 -> bool / alloc, fail oom, d
   )
   | _ _ -> false
 
-let is_zero_quality_parameter : bytes -> u32 -> u32 -> bool / alloc, fail oom, diverge :=
+let is_zero_quality_parameter : bytes -> u32 -> u32 -> bool / alloc, fail oom :=
   | parameter equal_at length -> (
     let key_start := skip_leading_ows parameter 0 equal_at;
     let key_end := skip_trailing_ows parameter equal_at key_start;
