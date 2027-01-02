@@ -2,11 +2,11 @@
 
 The eleven declared test suites pass (152 cases), and the project-wide `lyr check`
 completes without warnings. With the current pinned Lyren snapshot, the x64
-Linux Coda build fails with `unsupported expression` when compiling an
-`event_ingest.handle_event_line` call in the WebSocket session path. The default Apple Silicon package build reports
-`unsupported effects`. Diagnostic offsets change between Lyren snapshots, so
-this note records failure classes and probe results rather than treating
-offsets as stable identifiers.
+Linux Coda build fails with `unsupported expression` for programs that call
+`event_ingest.handle_event_line`, including the WebSocket session path. The
+default Apple Silicon package build reports `unsupported effects`. Diagnostic
+offsets change between Lyren snapshots, so this note records failure classes
+and probe results rather than treating offsets as stable identifiers.
 
 The Nix development shell pins Lyren commit `09c23076803c4391a82b5491a215be90f02e3a302fa26ec06c8f63873253b0b9`.
 The previous moving branch archive changed its contents without changing the
@@ -36,9 +36,9 @@ lyr build --target x64_linux --dialect full probes/coda_call_event_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_calls_event_ingest.lyr
 ```
 
-On the pinned Lyren commit, all eleven dependency-only controls now build,
+On the pinned Lyren commit, all twelve dependency-only controls above build,
 including three that failed on an earlier snapshot. Importing the same modules
-without calling event ingestion also builds. The two new call probes pass
+without calling event ingestion also builds. The two call probes pass
 `lyr check` but fail Coda compilation with the same diagnostic:
 
 ```text
@@ -47,11 +47,12 @@ lyr: Separate compilation failed in next_coda: unsupported expression@2446
 
 The only difference between the two call probes is whether the call runs under
 `with scope 1`. Both fail identically, so the current reproduction does not
-depend on a scoped worker. The failure is reached when Coda compiles a call to
-`event_ingest.handle_event_line`; importing that function without calling it is
-not sufficient to reproduce it. A control that creates a channel pair and
-returns without calling the handler builds. The diagnostic offset is an
-internal compiler location and should not be treated as a stable source line.
+depend on a scoped worker. Import-only controls, including one that imports
+`handle_event_line`, build successfully; a channel-pair control also builds.
+This isolates the failure to a program containing the handler call, but does
+not establish that the handler body itself contains the unsupported construct.
+The diagnostic offset is an internal compiler location and should not be
+treated as a stable source line.
 
 Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277) was closed
 as completed on 2027-01-01, and the pinned Lyren snapshot now says that tasks
