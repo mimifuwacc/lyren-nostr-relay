@@ -5,21 +5,22 @@ A Nostr relay implemented in Lyren.
 ## Source layout
 
 - `src/relay/relay.lyr` owns the listener and HTTP routing.
-- `src/relay/event_ingest.lyr` validates, acknowledges, persists, and publishes NIP-01 events.
+- `src/relay/event_ingest.lyr` validates, acknowledges, persists, and publishes NIP-01 events, including NIP-09 deletion requests.
 - `src/relay/subscriptions.lyr` manages per-connection REQ/CLOSE subscriptions and historical/live delivery.
 - `src/relay/websocket_connection.lyr` owns WebSocket session lifecycle, frame assembly, and the serialized writer.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
 - `src/relay/http_headers.lyr` reads HTTP headers without case-sensitive field-name assumptions.
 - `src/relay/info.lyr` defines the NIP-11 relay information document.
-- `src/relay/event_log.lyr` reads the append-only event log independently of event verification.
+- `src/relay/event_log.lyr` reads stored events independently of event verification.
 - `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
 - `src/relay/websocket_frames.lyr` reads and validates masked client frames.
 - `src/relay/websocket_output.lyr` writes HTTP responses and WebSocket frames.
-- `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
+- `src/nostr/` contains pure event parsing, filtering, storage, and NIP-09 deletion matching logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
 - `tests/crypto.lyr` checks digest known answers and all official BIP-340
   verification vectors (0–14).
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
+- `tests/deletion.lyr` checks NIP-09 deletion authorization and addressable-event timestamps.
 - `tests/protocol.lyr` checks signed event verification with UTF-8 and escaped content, malformed event rejection, and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `tests/http_headers.lyr` checks bounded HTTP header reads.
@@ -38,11 +39,13 @@ lyr run --bin relay
 lyr test //package:crypto_vectors
 ```
 
-The relay listens on `127.0.0.1:8080`. Accepted events are appended to
-`.data/relay-events.jsonl` in the working directory.
+The relay listens on `127.0.0.1:8080`. Accepted regular events are appended to
+`.data/relay-events.jsonl` in the working directory. A deletion request rewrites
+the log through a temporary file and rename so deleted events and the request
+are stored together.
 
-The append-only event log is read and written with Lyren's `env.std.fs` API.
-Malformed JSONL records are skipped when the log is read.
+The event log is read and written with Lyren's `env.std.fs` API. Malformed
+JSONL records are skipped when the log is read.
 
 ## Recorded WebSocket checks
 
@@ -77,6 +80,12 @@ before sending `OK`. Duplicate persistent events are acknowledged without
 being appended again. Rejected events with a readable event ID receive an
 `OK` response with `false` and a rejection reason.
 
+Kind 5 deletion requests are stored and published. They remove referenced
+events from the log only when the event author matches the request author.
+Addressable and replaceable `a` references apply through the deletion request's
+timestamp, and stored deletion requests prevent matching events from being
+reintroduced later.
+
 `REQ` accepts one or more filter objects. It supports `ids`, `authors`,
 `kinds`, `since`, `until`, every single-letter tag filter (`#a` through `#z`
 and uppercase letters), and `limit`. `ids`, `authors`, `#e`, and `#p` values
@@ -104,7 +113,7 @@ The HTTP reader splits the request at the first `\r\n\r\n` boundary. Bytes it
 read beyond that boundary are retained as the start of the WebSocket frame
 stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 
-All nine declared suites pass (119 cases). Individual relay and WebSocket source
+All ten declared suites pass (127 cases). Individual relay and WebSocket source
 units pass `lyr check`, but the project-wide `lyr check` currently stops at the
 standard filesystem library's 65,520-node syntax-tree limit. The native Apple
 Silicon Coda target does not support network sockets yet, so its

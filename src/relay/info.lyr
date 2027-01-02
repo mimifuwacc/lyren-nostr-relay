@@ -1,4 +1,4 @@
 // NIP-11 relay information document.
 let env.core.text.(string)
 
-let {pub} relay_information := "{\"name\":\"lyren-nostr-relay\",\"description\":\"Nostr relay written in Lyren\",\"supported_nips\":[1,11],\"software\":\"https://github.com/mimifuwacc/lyren-nostr-relay\",\"version\":\"0.1.0\",\"limitation\":{\"max_message_length\":131072,\"max_subid_length\":64}}"
+let {pub} relay_information := "{\"name\":\"lyren-nostr-relay\",\"description\":\"Nostr relay written in Lyren\",\"supported_nips\":[1,9,11],\"software\":\"https://github.com/mimifuwacc/lyren-nostr-relay\",\"version\":\"0.1.0\",\"limitation\":{\"max_message_length\":131072,\"max_subid_length\":64}}"

@@ -12,6 +12,8 @@ let protocol      := lib (name := "protocol", source := "src/nostr/protocol.lyr"
 
 let storage       := lib (name := "storage", source := "src/nostr/storage.lyr", deps := [protocol])
 
+let deletion      := lib (name := "deletion", source := "src/nostr/deletion.lyr", deps := [storage])
+
 let filters       := lib (name := "filters", source := "src/nostr/filters.lyr")
 
 let commands      := lib (name := "commands", source := "src/relay/commands.lyr")
@@ -30,7 +32,7 @@ let websocket_output := lib (name := "websocket_output", source := "src/relay/we
 
 let event_log := lib (name := "event_log", source := "src/relay/event_log.lyr")
 
-let event_ingest := lib (name := "event_ingest", source := "src/relay/event_ingest.lyr", deps := [protocol, storage, bus, event_log])
+let event_ingest := lib (name := "event_ingest", source := "src/relay/event_ingest.lyr", deps := [protocol, storage, deletion, bus, event_log])
 
 let subscriptions := lib (name := "subscriptions", source := "src/relay/subscriptions.lyr", deps := [filters, storage, commands, event_log, websocket_output])
 
@@ -40,6 +42,7 @@ let relay         := binary (name := "relay", source := "src/relay/relay.lyr", d
 let crypto_vectors := suite (name := "crypto_vectors", source := "tests/crypto.lyr", deps := [sha1, sha256, schnorr])
 let protocol_vectors := suite (name := "protocol_vectors", source := "tests/protocol.lyr", deps := [protocol])
 let storage_vectors := suite (name := "storage_vectors", source := "tests/storage.lyr", deps := [storage])
+let deletion_vectors := suite (name := "deletion_vectors", source := "tests/deletion.lyr", deps := [deletion])
 let filter_vectors := suite (name := "filter_vectors", source := "tests/filters.lyr", deps := [filters])
 let command_vectors := suite (name := "command_vectors", source := "tests/commands.lyr", deps := [commands])
 let websocket_payload_vectors := suite (name := "websocket_payload_vectors", source := "tests/websocket_payload.lyr", deps := [websocket_payload])
@@ -47,4 +50,4 @@ let relay_info_vectors := suite (name := "relay_info_vectors", source := "tests/
 let http_header_vectors := suite (name := "http_header_vectors", source := "tests/http_headers.lyr", deps := [http_headers])
 let websocket_frame_vectors := suite (name := "websocket_frame_vectors", source := "tests/websocket_frames.lyr", deps := [websocket_frames])
 
-let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, filters, commands, bus, websocket_payload, websocket_frames, websocket_output, http_headers, relay_info, event_log, event_ingest, subscriptions, websocket_connection, relay, crypto_vectors, protocol_vectors, storage_vectors, filter_vectors, command_vectors, websocket_payload_vectors, relay_info_vectors, http_header_vectors, websocket_frame_vectors], dialect := full)
+let {pub} project := package (targets := [sha1, sha256, schnorr, crypto, protocol, storage, deletion, filters, commands, bus, websocket_payload, websocket_frames, websocket_output, http_headers, relay_info, event_log, event_ingest, subscriptions, websocket_connection, relay, crypto_vectors, protocol_vectors, storage_vectors, deletion_vectors, filter_vectors, command_vectors, websocket_payload_vectors, relay_info_vectors, http_header_vectors, websocket_frame_vectors], dialect := full)

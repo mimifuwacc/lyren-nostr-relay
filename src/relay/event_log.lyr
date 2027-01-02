@@ -1,4 +1,4 @@
-// Append-only relay event log reads.
+// Relay event log reads, independent of event verification.
 let env.core.(effect.(fail), failure.(oom), mem.(alloc), result.(err, ok, result), text.(string))
 let env.std.fs.(read_to_string)
 let env.std.host.(io_error, missing)

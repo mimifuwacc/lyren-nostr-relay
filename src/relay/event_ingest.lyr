@@ -1,5 +1,6 @@
 // Validate, acknowledge, persist, and publish NIP-01 EVENT commands.
 let env.package.src.nostr.protocol.(event_id, event_is_valid, event_kind)
+let env.package.src.nostr.deletion.(event_deleted_by_any_request, events_after_deletion)
 let env.package.src.nostr.storage.(event_is_duplicate, event_is_ephemeral, event_is_retained)
 let env.package.src.relay.bus.(publish)
 let env.package.src.relay.event_log.(load_events)
@@ -15,7 +16,7 @@ let env.core.(
   task.(async),
   text.(bytes, str, string),
 )
-let env.std.fs.(append_text, create_dir_all, read_to_string)
+let env.std.fs.(append_text, create_dir_all, read_to_string, rename, write_text)
 let env.std.(
   channel.(line, send),
   host.(io_error, missing),
@@ -74,7 +75,32 @@ let handle_valid_event :
     | true -> match send_ok_queued outgoing id true "" with
       | err e -> err e
       | ok _ -> publish (ref publisher) raw
-    | false -> persist_unseen_event outgoing publisher raw id
+    | false -> match kind with
+      | 5 -> persist_deletion_request outgoing publisher raw id
+      | _ -> persist_unseen_event outgoing publisher raw id
+
+let persist_deletion_request : ref line -> line -> str -> str ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing publisher raw id -> match load_events () with
+    | err _ -> send_ok_queued outgoing id false "error: event storage failed"
+    | ok stored -> match event_is_duplicate stored raw with
+      | true -> send_ok_queued outgoing id true ""
+      | false -> store_deletion_request outgoing publisher raw id stored
+
+let store_deletion_request : ref line -> line -> str -> str -> string ->
+    result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
+  | outgoing publisher raw id stored -> match create_dir_all ".data" with
+    | err _ -> send_ok_queued outgoing id false "error: event storage failed"
+    | ok _ -> (
+      let rewritten := events_after_deletion (string.view stored) raw;
+      match write_text ".data/relay-events.jsonl.tmp" (string.copy (string.view rewritten)) with
+        | err _ -> send_ok_queued outgoing id false "error: event storage failed"
+        | ok _ -> match rename ".data/relay-events.jsonl.tmp" ".data/relay-events.jsonl" with
+          | err _ -> send_ok_queued outgoing id false "error: event storage failed"
+          | ok _ -> match send_ok_queued outgoing id true "" with
+            | err e -> err e
+            | ok _ -> publish_persisted_event publisher raw
+    )
 
 let persist_unseen_event :
   ref line -> line -> str -> str ->
@@ -88,7 +114,9 @@ let handle_stored_events :
     result () io_error / async, net, fs.read, fs.write, alloc, fail oom, fail problem, fail zero_divisor, diverge :=
   | outgoing publisher raw id stored -> match event_is_duplicate stored raw with
     | true -> send_ok_queued outgoing id true ""
-    | false -> persist_event outgoing publisher raw id
+    | false -> match event_deleted_by_any_request (string.view stored) raw with
+      | true -> send_ok_queued outgoing id false "invalid: event was deleted"
+      | false -> persist_event outgoing publisher raw id
 
 let persist_event :
   ref line -> line -> str -> str ->

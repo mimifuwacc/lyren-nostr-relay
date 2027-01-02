@@ -1,0 +1,77 @@
+// NIP-09 deletion requests only affect matching events by their author.
+let env.package.src.nostr.deletion.(deletion_request_matches_event, event_deleted_by_any_request, events_after_deletion)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(diverge, fail), failure.(oom), mem.(alloc), text.(str, string))
+let env.std.(encoding.json.(problem), testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "deletes an event id only for the same author"
+      expect "${event_id_target_result ()}" "true"
+    with it "does not delete events from another author"
+      expect "${other_author_result ()}" "true"
+    with it "does not delete another deletion request"
+      expect "${deletion_request_target_result ()}" "true"
+    with it "deletes addressable events up to the request timestamp"
+      expect "${addressable_target_result ()}" "true"
+    with it "deletes replaceable events by their coordinate without a d identifier"
+      expect "${replaceable_target_result ()}" "true"
+    with it "keeps addressable events newer than the request"
+      expect "${newer_addressable_target_result ()}" "true"
+    with it "keeps an event from being reintroduced after a stored deletion"
+      expect "${stored_tombstone_result ()}" "true"
+    with it "rewrites the log without deleting another author's event"
+      expect "${rewrite_result ()}" "true"
+
+let event_id_target_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> deletion_request_matches_event
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}"
+    "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":11,\"kind\":1,\"tags\":[]}"
+
+let other_author_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> (
+    let deleted := deletion_request_matches_event
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}"
+    "{\"id\":\"event-1\",\"pubkey\":\"bob\",\"created_at\":1,\"kind\":1,\"tags\":[]}";
+    decide_bool (deleted = false)
+  )
+
+let deletion_request_target_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> (
+    let deleted := deletion_request_matches_event
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}"
+    "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":5,\"tags\":[]}";
+    decide_bool (deleted = false)
+  )
+
+let addressable_target_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> deletion_request_matches_event
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"a\",\"30023:alice:article\"]]}"
+    "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":30023,\"tags\":[[\"d\",\"article\"]]}"
+
+let replaceable_target_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> deletion_request_matches_event
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"a\",\"0:alice:\"]]}"
+    "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":0,\"tags\":[[\"d\",\"ignored\"]]}"
+
+let newer_addressable_target_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> (
+    let deleted := deletion_request_matches_event
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"a\",\"30023:alice:article\"]]}"
+    "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":11,\"kind\":30023,\"tags\":[[\"d\",\"article\"]]}";
+    decide_bool (deleted = false)
+  )
+
+let stored_tombstone_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> event_deleted_by_any_request
+    "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}\n"
+    "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":1,\"tags\":[]}"
+
+let rewrite_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+  | () -> (
+    let other := "{\"id\":\"event-2\",\"pubkey\":\"bob\",\"created_at\":2,\"kind\":1,\"tags\":[]}";
+    let deletion := "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}";
+    let source := "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":1,\"tags\":[]}\n${other}\n";
+    let rewritten := events_after_deletion (string.view source) deletion;
+    let expected := "${other}\n${deletion}\n";
+    decide_bool (string.view rewritten = string.view expected)
+  )

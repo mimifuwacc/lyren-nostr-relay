@@ -1,0 +1,77 @@
+// NIP-09 deletion request matching for stored Nostr events.
+let env.package.src.nostr.storage.(event_is_replaceable, events_from_jsonl, stored_event)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(attempt, diverge, fail), failure.(oom), mem.(alloc, ref), num.(i64), option.(none, option, some), result.(err, ok), text.(str, string))
+let env.std.(encoding.json, encoding.json.(json, member, parse, problem), list.(cons, list, nil))
+
+let {pub} deletion_request_matches_event : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
+  | request candidate -> match (
+    one_event (events_from_jsonl (string.copy request)),
+    one_event (events_from_jsonl (string.copy candidate))
+  ) with
+    | (some deletion, some event) -> deletion_targets_event request deletion event
+    | _ -> false
+
+let {pub} event_deleted_by_any_request : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
+  | stored candidate -> event_deleted_by_requests (events_from_jsonl (string.copy stored)) candidate
+
+let event_deleted_by_requests : list stored_event -> str -> bool / alloc, diverge, fail oom, fail problem :=
+  | (cons (request, later)) candidate when request.kind = 5 -> match
+      deletion_request_matches_event (string.view request.raw) candidate with
+    | true -> true
+    | false -> event_deleted_by_requests later candidate
+  | (cons (_, later)) candidate -> event_deleted_by_requests later candidate
+  | _ _ -> false
+
+let {pub} events_after_deletion : str -> str -> string / alloc, diverge, fail oom, fail problem :=
+  | stored deletion -> (
+    let events := events_from_jsonl (string.copy stored);
+    let retained := retained_after_deletion events deletion;
+    "${retained}${deletion}\n"
+  )
+
+let retained_after_deletion : list stored_event -> str -> string / alloc, diverge, fail oom, fail problem :=
+  | (cons (event, later)) deletion -> match
+      deletion_request_matches_event deletion (string.view event.raw) with
+    | true -> retained_after_deletion later deletion
+    | false -> "${event.raw}\n${retained_after_deletion later deletion}"
+  | _ _ -> ""
+
+let one_event : list stored_event -> option stored_event :=
+  | cons (event, _) -> some event
+  | _ -> none
+
+let deletion_targets_event : str -> stored_event -> stored_event -> bool / alloc, fail oom, fail problem :=
+  | _ deletion event when event.kind = 5 -> false
+  | request deletion event when deletion.kind = 5 ∧ deletion.pubkey = event.pubkey ->
+    match with (attempt problem) (json.parse request) with
+      | err _ -> false
+      | ok value -> match json.member "tags" value with
+        | some (json.items tags) -> deletion_tag_matches tags (ref deletion) (ref event)
+        | _ -> false
+  | _ _ _ -> false
+
+let deletion_tag_matches : ref (list json) -> ref stored_event -> ref stored_event -> bool / alloc, fail oom :=
+  | (cons (json.items (cons (json.text "e", cons (json.text id, _))), later)) deletion event ->
+    match decide_bool (id = event.id) with
+      | true -> true
+      | false -> deletion_tag_matches later deletion event
+  | (cons (json.items (cons (json.text "a", cons (json.text address, _))), later)) deletion event ->
+    match address_deletes_event (string.view address) deletion event with
+      | true -> true
+      | false -> deletion_tag_matches later deletion event
+  | (cons (_, later)) deletion event -> deletion_tag_matches later deletion event
+  | _ _ _ -> false
+
+let address_deletes_event : str -> ref stored_event -> ref stored_event -> bool / alloc, fail oom :=
+  | address deletion event -> (
+    let coordinate := event_coordinate
+      event.kind (string.view event.pubkey) (string.view event.d);
+    event_is_replaceable event.kind
+      ∧ decide_bool (event.created_at ≤ deletion.created_at)
+      ∧ decide_bool (address = string.view coordinate)
+  )
+
+let event_coordinate : i64 -> str -> str -> string / alloc, fail oom :=
+  | kind pubkey _ when kind < 30000 ->
+    "${json.encode (json.whole kind)}:${pubkey}:"
+  | kind pubkey d -> "${json.encode (json.whole kind)}:${pubkey}:${d}"
