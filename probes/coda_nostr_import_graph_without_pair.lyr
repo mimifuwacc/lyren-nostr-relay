@@ -1,0 +1,8 @@
+// Control for coda_nostr_channel_pair_graph.lyr: keep the Nostr provider graph
+// and remove only the standard channel pair import.
+let env.package.src.nostr.protocol.(event_id)
+let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
+let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.core.num.(u32)
+
+let main : () -> u32 := | () -> 0

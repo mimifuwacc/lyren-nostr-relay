@@ -44,6 +44,9 @@ lyr check probes/coda_effectful_noop_without_ingest.lyr probes/coda_effectful_no
 lyr build --target x64_linux --dialect full probes/coda_effectful_noop_without_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_effectful_noop_with_ingest.lyr
 lyr build --target x64_linux --dialect full probes/coda_effectful_noop_with_protocol.lyr
+lyr check probes/coda_nostr_channel_pair_graph.lyr probes/coda_nostr_import_graph_without_pair.lyr
+lyr build --target x64_linux --dialect full probes/coda_nostr_import_graph_without_pair.lyr
+lyr build --target x64_linux --dialect full probes/coda_nostr_channel_pair_graph.lyr
 ```
 
 On the pinned Lyren commit, all twelve dependency-only controls above build,
@@ -70,22 +73,32 @@ builds. Adding `event_ingest.handle_event_line` without calling it fails, so
 the failure is present while compiling the imported graph, before any handler
 call runs.
 
-The tighter failing probe imports `protocol.event_id`, the filter functions,
-and `storage.event_lines_for_initial`, then runs the same effectful no-op.
-It passes `lyr check` and fails Coda with `unsupported expression@1518`.
-Protocol plus filters alone and protocol plus storage alone build; combining
-the three imported modules reproduces the failure.
+The first tighter failing probe imports `protocol.event_id`, the filter
+functions, and `storage.event_lines_for_initial`, then runs the same effectful
+no-op. It passes `lyr check` and fails Coda with
+`unsupported expression@1518`.
 
-A scratch package was used to test the apparent protocol location. Replacing
-`checked_event` with `none` did not remove the failure. Replacing the imported
-`event_id` with `event_is_valid` also failed, while either protocol function
-built when called by a small standalone entry point. Adding leading blank
-lines to the protocol source did not change `@1518`. These results do not
-identify a rejected expression, and they do not justify mapping `1518` to a
-source line or treating it as a source byte offset. The current evidence
-isolates an interaction between the effectful no-op entry and the combined
-protocol, filter, and storage graph; the exact lowering failure remains
-unknown.
+A smaller provider-graph pair now reproduces the failure without that no-op
+or its effect row. `probes/coda_nostr_channel_pair_graph.lyr` imports the same
+three Nostr providers plus `std.channel.pair` and returns `0`. It fails with
+`unsupported expression@1518`. The control
+`probes/coda_nostr_import_graph_without_pair.lyr` keeps all three Nostr imports
+and returns `0`, but omits `std.channel.pair`; it builds through Coda. Controls
+with any two of the three Nostr provider imports plus `std.channel.pair` also
+build through Coda. This isolates a provider-graph interaction between all
+three Nostr imports and the channel-pair import. It does not identify a single
+source expression.
+
+A scratch package was used to test source-level candidates. Replacing the
+protocol module with a minimal `event_id` stub removes the failure. In a
+reduced protocol module, string-length checks and kind-range checks build
+separately; combining them with the event-tag validation and the larger event
+field helper chain can reproduce a Coda refusal. Those scratch checks use
+stub filter and storage providers, and do not yet map the root probe's
+`@1518` to the same source expression. Replacing `checked_event` with `none`
+in the full protocol file did not remove the root probe's failure. Adding
+leading blank lines did not change `@1518`. The number therefore remains an
+internal diagnostic, not a proven source line or byte offset.
 
 In an independent scratch package, replacing the whole `handle_event_line`
 body with `ok ()` while keeping its imports still fails. Removing all
