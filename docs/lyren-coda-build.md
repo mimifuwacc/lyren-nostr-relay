@@ -1,0 +1,34 @@
+# Lyren Coda build investigation
+
+The relay source passes Lyren's checker and the declared test suites, but its
+x64 Linux Coda build currently fails with `unsupported expression`. The
+failure is inside the generated relay dependency graph; its exact source
+expression has not been identified.
+
+## Minimal reproduction
+
+Run these commands from the repository root in the Nix development shell:
+
+```sh
+lyr check probes/coda_scope_with_subscriptions.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_with_subscriptions.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_without_subscriptions.lyr
+```
+
+The first command succeeds. The second currently fails in `next_coda` with
+`unsupported expression`. The third builds successfully. The failing probe
+imports the public `subscription` type from `src/relay/subscriptions.lyr` but
+does not use it; the function body only creates a scope and returns a number.
+This points to an interaction between that imported module and scoped async
+code in Coda generation. It does not yet establish whether the unsupported
+expression is in the relay module, its generated dependency, or Coda itself.
+
+The full relay has the same failure:
+
+```sh
+lyr build --target x64_linux --dialect full src/relay/relay.lyr
+```
+
+The diagnostic offset can move as source declarations change, so the stable
+reproducer is the paired probe result rather than its numeric offset. No
+upstream Lyren issue has been filed from this workspace.

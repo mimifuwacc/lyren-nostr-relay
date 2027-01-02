@@ -1,0 +1,10 @@
+// Control probe: a scoped task without importing the relay subscriptions module.
+let env.core.num.(u32)
+let env.core.task.(async, scope)
+
+let session : () -> u32 / async :=
+  | () -> with scope 1
+    7
+
+let main : () -> u32 / async :=
+  | () -> session ()
