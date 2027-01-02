@@ -1,0 +1,5 @@
+// Control probe: import the channel pair provider without calling it.
+let env.std.channel.(pair)
+let env.core.num.(u32)
+
+let main : () -> u32 := | () -> 0

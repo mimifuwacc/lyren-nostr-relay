@@ -40,6 +40,7 @@ lyr build --target x64_linux --dialect full probes/coda_scope_without_event_inge
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_without_scope.lyr
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_only.lyr
 lyr build --target x64_linux --dialect full probes/coda_channel_pair_control.lyr
+lyr build --target x64_linux --dialect full probes/coda_channel_pair_unused.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_event_ingest_only.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protocol.lyr
@@ -53,6 +54,8 @@ lyr build --target x64_linux --dialect full probes/coda_effectful_noop_with_prot
 lyr check probes/coda_nostr_channel_pair_graph.lyr probes/coda_nostr_import_graph_without_pair.lyr
 lyr build --target x64_linux --dialect full probes/coda_nostr_import_graph_without_pair.lyr
 lyr build --target x64_linux --dialect full probes/coda_nostr_channel_pair_graph.lyr
+lyr check probes/coda_nostr_channel_pair_call_graph.lyr
+lyr build --target x64_linux --dialect full probes/coda_nostr_channel_pair_call_graph.lyr
 ```
 
 On the pinned Lyren commit, all twelve dependency-only controls above build,
@@ -84,29 +87,39 @@ functions, and `storage.event_lines_for_initial`, then runs the same effectful
 no-op. It passes `lyr check` and fails Coda with
 `unsupported expression@1518`.
 
-A smaller provider-graph pair now reproduces the failure without that no-op
-or its effect row. `probes/coda_nostr_channel_pair_graph.lyr` imports the same
-three Nostr providers plus `std.channel.pair` and returns `0`. It fails with
-`unsupported expression@1518`. The control
-`probes/coda_nostr_import_graph_without_pair.lyr` keeps all three Nostr imports
-and returns `0`, but omits `std.channel.pair`; it builds through Coda. Controls
-with any two of the three Nostr provider imports plus `std.channel.pair` also
-build through Coda. This isolates a provider-graph interaction between all
-three Nostr imports and the channel-pair import.
+A smaller provider-graph pair reproduces the failure without the event-ingest
+handler or its effect row. `probes/coda_nostr_channel_pair_graph.lyr` imports
+the protocol, filter, and storage providers plus `std.channel.pair`, then
+returns `0`. Its control
+`probes/coda_nostr_import_graph_without_pair.lyr` keeps the three Nostr imports
+but omits the channel provider and builds through Coda. Further controls show
+that any two Nostr provider groups plus the pair import build through Coda.
 
-To identify the source unit, a scratch copy of the pinned Lyren compiler was
-instrumented to include the current unit path in the separate-compilation
-error. The failing probe then named Lyren's `std/channel.lyr`. This is a
-compiler diagnostic change in `.context/tmp`, not a project source change.
-The unit contains `pair`, whose body calls the private `pair_peers` provider.
-Replacing that body with `err (named 0)` makes the probe build. Putting a call
-to `pair_peers ()` back into the body makes it fail again, both when matching
-its result and when binding the result before returning the same error. These
-controlled changes tie this reproducer to the `pair_peers ()` call path in
-`std/channel.lyr`. They do not prove which internal Coda lowering operation
-rejects it: `@1518` and the offsets from modified bodies are compiler-internal
-diagnostic identifiers, not reliable source locations. The exact unsupported
-expression is still unknown.
+The focused controls distinguish importing `pair` from calling it.
+`probes/coda_channel_pair_unused.lyr` imports `std.channel.pair` and returns
+`0`; it builds through Coda. `probes/coda_channel_pair_control.lyr` calls
+`pair()` without the Nostr imports and also builds. In contrast,
+`probes/coda_nostr_channel_pair_call_graph.lyr` imports all three Nostr
+provider groups and calls `pair()`; it passes `lyr check` but fails Coda with
+`unsupported expression@1518`.
+
+To identify the refusal, a scratch copy of the pinned compiler was instrumented
+to report the separate-compilation unit path. It named Lyren's
+`std/channel.lyr`. A second temporary instrumentation tagged each Coda
+`unsupported expression` call site. That identifies
+`lyren/coda/line_ends.lyr` in `lower_line_pair`: the `has_lines f = false`
+branch returns `unsupported expression`. The `pair_peers()` lowering is
+therefore being reached without the Coda frame's `line_reserved` capability
+having been recorded. The original `@1518` happens to point into the `line`
+result type in `std/channel.lyr`; it is not the Coda source call site and is
+not a meaningful expression identifier.
+
+As a diagnostic only, recording `line_reserved` unconditionally during
+`link_prepare` in the scratch compiler lets the channel unit get past this
+refusal. The same probe then reaches a later `unsupported memory@0` in its own
+unit. This confirms the channel refusal is one concrete blocker, while the
+full provider graph still has a separate Coda memory refusal. No project
+source or pinned compiler input was changed for these experiments.
 
 A scratch package was used to test source-level candidates. Replacing the
 protocol module with a minimal `event_id` stub removes the failure. In a
