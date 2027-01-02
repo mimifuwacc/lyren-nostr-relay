@@ -81,7 +81,7 @@ before sending `OK`. Duplicate persistent events are acknowledged without
 being appended again. Rejected events with a readable event ID receive an
 `OK` response with `false` and a rejection reason.
 
-Kind 5 deletion requests must contain an `e` or `a` reference, and are stored
+Kind 5 deletion requests must contain a valid `e` or `a` reference, and are stored
 and published. The relay stops serving referenced events only when the event
 author matches the request author. Addressable and replaceable `a` references
 apply through the deletion request's timestamp, and stored deletion requests
@@ -114,7 +114,7 @@ The HTTP reader splits the request at the first `\r\n\r\n` boundary. Bytes it
 read beyond that boundary are retained as the start of the WebSocket frame
 stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 
-All ten declared suites pass (128 cases). The integrated relay source check
+All ten declared suites pass (129 cases). The integrated relay source check
 stops in the bundled `std/num/shortest.lyr` with N20, before checking the whole
 dependency graph. The project-wide `lyr check` stops at the same parser limit.
 The native Apple Silicon Coda target reports `unsupported effects@20216`; a

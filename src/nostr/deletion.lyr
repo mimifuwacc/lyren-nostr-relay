@@ -1,7 +1,7 @@
 // NIP-09 deletion request matching for stored Nostr events.
-let env.package.src.nostr.storage.(event_is_replaceable, event_lines_for_initial, events_from_jsonl, stored_event)
-let env.core.(bool.(bool, decide_bool, false, true), effect.(attempt, diverge, fail), failure.(oom, zero_divisor), mem.(alloc, ref), num.(i64), option.(none, option, some), result.(err, ok), text.(str, string))
-let env.std.(encoding.json, encoding.json.(json, member, parse, problem), list.(cons, list, nil))
+let env.package.src.nostr.storage.(event_is_replaceable, events_from_jsonl, latest_events, raw_events, sort_events, stored_event)
+let env.core.(array.(slice), bool.(bool, decide_bool, false, true), effect.(attempt, diverge, fail), failure.(oom, zero_divisor), mem.(alloc, ref), num.(i64, u32), option.(none, option, some), result.(err, ok), text.(bytes, str, string))
+let env.std.(encoding.json, encoding.json.(json, member, parse, problem), list.(cons, list, nil), text.(cut))
 
 let {pub} deletion_request_matches_event : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
   | request candidate -> match (
@@ -20,11 +20,57 @@ let {pub} deletion_request_has_reference : str -> bool / alloc, fail oom, fail p
 
 let has_deletion_reference : ref (list json) -> bool :=
   | (cons (json.items (cons (json.text "e", cons (json.text value, _))), _))
-      when 0 < str.len (string.view value) -> true
+      when valid_event_id_reference (string.view value) -> true
   | (cons (json.items (cons (json.text "a", cons (json.text value, _))), _))
-      when 0 < str.len (string.view value) -> true
+      when valid_address_reference (string.view value) -> true
   | (cons (_, later)) -> has_deletion_reference later
   | _ -> false
+
+let valid_event_id_reference : str -> bool :=
+  | value -> decide_bool (str.len value = 64) ∧ exact_lower_hex_64 (str.bytes value) 0
+
+let valid_address_reference : str -> bool :=
+  | address -> match cut ":" address with
+    | some (kind, rest) -> match cut ":" rest with
+      | some (pubkey, _) -> valid_replaceable_kind kind ∧ valid_event_id_reference pubkey
+      | _ -> false
+    | _ -> false
+
+let valid_replaceable_kind : str -> bool :=
+  | kind when str.len kind > 5 -> false
+  | kind when 1 < str.len kind -> match str.bytes kind with
+    | data when slice.len data > 1 -> match data[0] with
+      | 48 -> false
+      | _ -> replaceable_kind_number kind
+    | _ -> false
+  | kind when str.len kind = 1 -> replaceable_kind_number kind
+  | _ -> false
+
+let replaceable_kind_number : str -> bool :=
+  | kind -> match decimal_kind (str.bytes kind) 0 0 with
+    | 0 -> true
+    | 3 -> true
+    | value when 10000 ≤ value ∧ value < 20000 -> true
+    | value when 30000 ≤ value ∧ value < 40000 -> true
+    | _ -> false
+
+let decimal_kind : bytes -> u32 -> u32 -> u32 :=
+  | data at value when value = 65536 -> 65536
+  | data at value when at = slice.len data -> value
+  | data at value when at < slice.len data ∧ 48 ≤ u32 data[at] ∧ u32 data[at] ≤ 57 ->
+    let next := value * 10 + u32 data[at] - 48
+    match next with
+      | value when value ≤ 65535 -> decimal_kind data (at + 1) value
+      | _ -> 65536
+  | _ _ _ -> 65536
+
+let exact_lower_hex_64 : bytes -> u32 -> bool :=
+  | _ at when at = 64 -> true
+  | data at when at < 64 ∧ at < slice.len data -> match data[at] with
+    | digit when 48 ≤ digit ∧ digit ≤ 57 -> exact_lower_hex_64 data (at + 1)
+    | letter when 97 ≤ letter ∧ letter ≤ 102 -> exact_lower_hex_64 data (at + 1)
+    | _ -> false
+  | _ _ -> false
 
 let {pub} event_deleted_by_any_request : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
   | stored candidate -> event_deleted_by_requests (events_from_jsonl (string.copy stored)) candidate
@@ -38,13 +84,17 @@ let event_deleted_by_requests : list stored_event -> str -> bool / alloc, diverg
   | _ _ -> false
 
 let {pub} visible_events_for_initial : str -> list string / alloc, diverge, fail oom, fail problem, fail zero_divisor :=
-  | stored -> retain_visible_events stored (event_lines_for_initial (string.copy stored))
+  | stored -> (
+    let ordered := sort_events (events_from_jsonl (string.copy stored));
+    let visible := retain_visible_stored_events stored ordered;
+    raw_events (latest_events visible)
+  )
 
-let retain_visible_events : str -> list string -> list string / alloc, diverge, fail oom, fail problem :=
+let retain_visible_stored_events : str -> list stored_event -> list stored_event / alloc, diverge, fail oom, fail problem :=
   | stored (cons (event, later)) -> match
-      event_deleted_by_any_request stored (string.view event) with
-    | true -> retain_visible_events stored later
-    | false -> cons (event, retain_visible_events stored later)
+      event_deleted_by_any_request stored (string.view event.raw) with
+    | true -> retain_visible_stored_events stored later
+    | false -> cons (event, retain_visible_stored_events stored later)
   | _ nil -> nil
 
 let one_event : list stored_event -> option stored_event :=

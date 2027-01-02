@@ -1,7 +1,7 @@
 // NIP-09 deletion requests only affect matching events by their author.
 let env.package.src.nostr.deletion.(deletion_request_has_reference, deletion_request_matches_event, event_deleted_by_any_request, visible_events_for_initial)
-let env.core.(bool.(bool, decide_bool, false, true), effect.(diverge, fail), failure.(oom, zero_divisor), mem.(alloc), text.(str, string))
-let env.std.(encoding.json.(problem), list.(cons, nil), testing.(expect, it, suite))
+let env.core.(bool.(bool, decide_bool, false, true), effect.(diverge, fail), failure.(oom, zero_divisor), mem.(alloc, ref), text.(str, string))
+let env.std.(encoding.json.(problem), list.(cons, list, nil), testing.(expect, it, suite))
 
 let main :=
   | () -> with suite
@@ -21,6 +21,8 @@ let main :=
       expect "${stored_tombstone_result ()}" "true"
     with it "hides deleted events from initial queries while keeping other authors"
       expect "${visible_events_result ()}" "true"
+    with it "falls back to an older replaceable event after deleting the latest one"
+      expect "${replaceable_fallback_result ()}" "true"
     with it "requires a deletion reference tag"
       expect "${deletion_reference_result ()}" "true"
 
@@ -81,12 +83,32 @@ let visible_events_result : () -> bool / alloc, diverge, fail oom, fail problem,
       | _ -> false
   )
 
+let replaceable_fallback_result : () -> bool / alloc, diverge, fail oom, fail problem, fail zero_divisor :=
+  | () -> (
+    let older := "{\"id\":\"older\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":0,\"tags\":[]}";
+    let latest := "{\"id\":\"latest\",\"pubkey\":\"alice\",\"created_at\":2,\"kind\":0,\"tags\":[]}";
+    let deletion := "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":3,\"kind\":5,\"tags\":[[\"e\",\"latest\"]]}";
+    let source := "${older}\n${latest}\n${deletion}\n";
+    let visible := visible_events_for_initial (string.view source);
+    match (contains_event visible older, contains_event visible latest) with
+      | (true, false) -> true
+      | _ -> false
+  )
+
+let contains_event : ref (list string) -> str -> bool :=
+  | (cons (event, later)) wanted -> decide_bool (string.view event = wanted)
+      ∨ contains_event later wanted
+  | _ _ -> false
+
 let deletion_reference_result : () -> bool / alloc, fail oom, fail problem :=
   | () -> match (
     deletion_request_has_reference "{\"kind\":5,\"tags\":[]}",
     deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"e\",\"\"]]}",
     deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}",
-    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"0:alice:\"]]}"
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"e\",\"0000000000000000000000000000000000000000000000000000000000000000\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"0:0000000000000000000000000000000000000000000000000000000000000000:\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"1:0000000000000000000000000000000000000000000000000000000000000000:\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"030000:0000000000000000000000000000000000000000000000000000000000000000:\"]]}"
   ) with
-    | (false, false, true, true) -> true
+    | (false, false, false, true, true, false, false) -> true
     | _ -> false
