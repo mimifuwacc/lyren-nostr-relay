@@ -128,16 +128,15 @@ read beyond that boundary are retained as the start of the WebSocket frame
 stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 
 All eleven declared suites pass (152 cases), and the project-wide `lyr check`
-completes without warnings using the pinned Lyren snapshot. The native Apple
-Silicon Coda target reports `unsupported effects`. A minimal TCP listener builds
-for x64 Linux, but the full relay build there reports `unsupported expression`.
-The [Coda build probes](docs/lyren-coda-build.md) show that twelve dependency
-controls and an effectful no-op without the event-ingest import build. Adding
-that single import makes the no-op probe fail, and two direct handler-call
-probes fail with the same diagnostic both with and without a scoped worker.
-The interpreter still stops at the standard library's 81,920-token parser
-limit. The full runtime behavior has not yet been verified against a generated
-relay binary.
+completes without warnings using the pinned Lyren snapshot. A minimal TCP
+listener builds for x64 Linux, but the full relay does not. Instrumented Coda
+probes trace its first `unsupported expression` refusal to the standard
+channel's `pair_peers` lowering: separate objects cannot reserve the fixed
+frame storage that this operation needs. Moving a pair wrapper into the root
+source still fails once the Nostr providers make that root a separate object.
+The native Apple Silicon Coda target reports `unsupported effects`, and the
+interpreter stops at the standard library's 81,920-token parser limit. The full
+runtime behavior has not yet been verified against a generated relay binary.
 
 ## Cryptographic assurance
 
