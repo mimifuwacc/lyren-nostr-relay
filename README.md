@@ -18,6 +18,7 @@ A Nostr relay implemented in Lyren.
 - `tests/protocol.lyr` checks malformed event rejection and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `tests/http_headers.lyr` checks bounded HTTP header reads.
+- `tests/websocket_frames.lyr` checks the advertised WebSocket payload limit.
 - `.config.lyr` declares the package graph.
 
 ## Build and run

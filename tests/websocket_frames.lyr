@@ -1,0 +1,10 @@
+// WebSocket frame lengths include headers, while the NIP-11 limit covers payload bytes.
+let env.package.src.relay.websocket_frames.(websocket_frame_payload_is_valid)
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "accepts the advertised 131072 byte message payload"
+      expect "${websocket_frame_payload_is_valid 131072}" "true"
+    with it "rejects a payload one byte over the advertised limit"
+      expect "${websocket_frame_payload_is_valid 131073}" "false"

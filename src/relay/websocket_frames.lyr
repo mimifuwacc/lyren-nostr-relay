@@ -3,7 +3,7 @@ let env.package.src.relay.websocket_payload.(encode_control_payload)
 let env.core.(
   array.(vec),
   arith.(mod),
-  bool.(bool, false),
+  bool.(bool, decide_bool, false),
   effect.(diverge, fail, state),
   failure.(bounds, oom, zero_divisor),
   mem.(alloc, mut, ref),
@@ -24,6 +24,10 @@ let env.std.(
 )
 
 let {pub} websocket_message := (opcode : u8, fin : bool, payload : string)
+
+let {pub} websocket_frame_payload_is_valid : u32 -> bool :=
+  | length -> decide_bool (length ≤ 131072)
+
 let {pub} read_websocket_frame : ref tcp.stream -> mut (vec u8) ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
   | peer frame -> match receive_at_least peer frame 2 with
@@ -55,7 +59,7 @@ let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
   | peer frame when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
     let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
     match length with
-      | _ when 65536 ≤ length ∧ length ≤ 131058 -> continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) (frame[0] & 128 > 0) frame[10] frame[11] frame[12] frame[13]
+      | _ when 65536 ≤ length ∧ websocket_frame_payload_is_valid length -> continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) (frame[0] & 128 > 0) frame[10] frame[11] frame[12] frame[13]
       | _ -> ok none
   )
   | _ _ -> ok none
@@ -82,7 +86,7 @@ let receive_at_least :
 let receive_command :
   ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
     result (option websocket_message) io_error / async, net, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame total start opcode fin k0 k1 k2 k3 when total > 131072 -> ok none
+  | peer frame total start opcode fin k0 k1 k2 k3 when total > 131086 -> ok none
   | peer frame total start opcode fin k0 k1 k2 k3
       when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> ok none
   | peer frame total start opcode fin k0 k1 k2 k3
