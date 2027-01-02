@@ -13,6 +13,11 @@ The previous moving branch archive changed its contents without changing the
 locked hash, which made `nix develop` fail with a hash mismatch. The fixed
 archive URL and lock hash restore reproducible toolchain setup.
 
+On 2027-01-02, the exact archive for Lyren `main` at
+`b48f42535409570f0ea31bd65bb6693eb640331b62f610a932bcad909ebbd78a` was also
+tested without changing the project lock. Both call probes pass `lyr check`,
+and the direct-call probe still fails with `unsupported expression@2446`.
+
 ## Minimal reproduction
 
 Run these commands from the repository root in the Nix development shell:
