@@ -44,9 +44,9 @@ let append_event_record : str -> result bool io_error / alloc, fail oom, fs.writ
     | ok _ -> ok true
 
 let {pub} handle_event_line :
-  ref line -> provider -> line -> str ->
+  ref line -> line -> str ->
     result () io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | outgoing _ publisher raw -> match first (str.bytes "\n") (str.bytes raw) with
+  | outgoing publisher raw -> match first (str.bytes "\n") (str.bytes raw) with
     | found _ -> queue_notice outgoing (string.view "event must use one JSON line")
     | _ -> match first (str.bytes "\r") (str.bytes raw) with
       | found _ -> queue_notice outgoing (string.view "event must use one JSON line")
