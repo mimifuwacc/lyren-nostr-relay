@@ -94,11 +94,13 @@ serializes command replies, control frames, and live events. Fragmented text
 messages are assembled before UTF-8 validation, and Ping frames may be handled
 between fragments. Non-IPv4 listener configuration remains incomplete.
 
-The source passes `lyr check` and the protocol, crypto, filter, storage, command,
-WebSocket payload, and NIP-11 information suites. The current Lyren Coda backend fails to generate the full relay
-binary for the Linux target with `unsupported expression`, and does not support
-the relay's network effect for the macOS target. The full runtime behavior has
-not yet been verified against a generated relay binary.
+All nine declared suites pass (97 cases). Individual relay and WebSocket source
+units pass `lyr check`, but the project-wide `lyr check` currently stops at the
+standard JSON library's 81,920-token parser limit. The current Lyren Coda backend
+does not generate the full relay binary: the native Apple Silicon target reports
+`unsupported effects`, and the x64 Linux target reports `unsupported expression`.
+The full runtime behavior has not yet been verified against a generated relay
+binary.
 
 ## Cryptographic assurance
 
