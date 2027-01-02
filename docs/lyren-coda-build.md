@@ -74,12 +74,18 @@ The tighter failing probe imports `protocol.event_id`, the filter functions,
 and `storage.event_lines_for_initial`, then runs the same effectful no-op.
 It passes `lyr check` and fails Coda with `unsupported expression@1518`.
 Protocol plus filters alone and protocol plus storage alone build; combining
-the three imported modules reproduces the failure. In the pinned source,
-offset `1518` numerically lines up with the JSON parse in
-`src/nostr/protocol.lyr:54`. Rewriting that statement as a direct call in a
-scratch copy leaves the same diagnostic, so this location is only a lead, not
-proof of the rejected construct. The diagnostic remains an internal offset,
-not a stable feature identifier.
+the three imported modules reproduces the failure.
+
+A scratch package was used to test the apparent protocol location. Replacing
+`checked_event` with `none` did not remove the failure. Replacing the imported
+`event_id` with `event_is_valid` also failed, while either protocol function
+built when called by a small standalone entry point. Adding leading blank
+lines to the protocol source did not change `@1518`. These results do not
+identify a rejected expression, and they do not justify mapping `1518` to a
+source line or treating it as a source byte offset. The current evidence
+isolates an interaction between the effectful no-op entry and the combined
+protocol, filter, and storage graph; the exact lowering failure remains
+unknown.
 
 In an independent scratch package, replacing the whole `handle_event_line`
 body with `ok ()` while keeping its imports still fails. Removing all
