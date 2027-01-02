@@ -104,8 +104,9 @@ Silicon Coda target does not support network sockets yet, so its
 `unsupported effects` result is an expected target limitation. A minimal TCP
 listener builds for x64 Linux. The relay fails there with
 `unsupported expression@108852`; a minimal package probe reproduces the failure
-when it imports the WebSocket session module. Coda's coverage notes list tasks
-that perform host requests on worker threads as unfinished, which may be
+when it imports the WebSocket session module. Coda's [coverage notes](https://github.com/lyren-lang/lyren/blob/main/lyren/coda/coverage.md#what-can-be-built-now)
+list tasks that log or perform host requests on worker threads as unfinished
+([issue #9277](https://github.com/lyren-lang/lyren/issues/9277)), which may be
 related, but the exact rejected expression is not confirmed. The full runtime
 behavior has not yet been verified against a generated relay binary.
 
