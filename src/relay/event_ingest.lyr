@@ -2,6 +2,7 @@
 let env.package.src.nostr.protocol.(event_id, event_is_valid, event_kind)
 let env.package.src.nostr.storage.(event_is_duplicate, event_is_ephemeral, event_is_retained)
 let env.package.src.relay.bus.(publish)
+let env.package.src.relay.event_log.(load_events)
 
 let env.core.(
   bool.(bool, false, true),
@@ -21,12 +22,6 @@ let env.std.(
   encoding.json.(problem),
   text.rules.substrings.(first, found),
 )
-
-let {pub} load_events : () -> result string io_error / alloc, fail oom, fs.read :=
-  | () -> match read_to_string ".data/relay-events.jsonl" with
-    | err missing -> ok (string.copy "")
-    | err cause -> err cause
-    | ok data -> ok data
 
 let save_event : str -> result bool io_error / alloc, diverge, fail oom, fs.read, fs.write :=
   | raw -> match create_dir_all ".data" with

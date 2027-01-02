@@ -1,0 +1,10 @@
+// Append-only relay event log reads.
+let env.core.(effect.(fail), failure.(oom), mem.(alloc), result.(err, ok, result), text.(string))
+let env.std.fs.(read_to_string)
+let env.std.host.(io_error, missing)
+
+let {pub} load_events : () -> result string io_error / alloc, fail oom, fs.read :=
+  | () -> match read_to_string ".data/relay-events.jsonl" with
+    | err missing -> ok (string.copy "")
+    | err cause -> err cause
+    | ok data -> ok data

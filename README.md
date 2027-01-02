@@ -11,6 +11,7 @@ A Nostr relay implemented in Lyren.
 - `src/relay/commands.lyr` reads WebSocket command names from JSON arrays.
 - `src/relay/http_headers.lyr` reads HTTP headers without case-sensitive field-name assumptions.
 - `src/relay/info.lyr` defines the NIP-11 relay information document.
+- `src/relay/event_log.lyr` reads the append-only event log independently of event verification.
 - `src/relay/websocket_payload.lyr` preserves binary WebSocket control payloads across text channels.
 - `src/relay/websocket_frames.lyr` reads and validates masked client frames.
 - `src/relay/websocket_output.lyr` writes HTTP responses and WebSocket frames.

@@ -19,36 +19,25 @@ lyr build --target x64_linux --dialect full probes/coda_scope_with_event_ingest_
 lyr build --target x64_linux --dialect full probes/coda_scope_without_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_without_scope.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protocol.lyr
 ```
 
-The checker succeeds. The first build fails in `next_coda` with
-`unsupported expression`; the plain scoped control builds successfully. The
-failing probe imports the public `subscription` type from
-`src/relay/subscriptions.lyr` but does not use it; the function body only
-creates a scope and returns a number. A scoped control that defines the same
-record type locally also builds, as does the import-only control. These results
-show that the failure needs the imported subscriptions dependency graph and a
-scoped async function in one unit. They do not establish whether the rejected
-expression is in the relay module, its generated dependency, or Coda itself.
-On the current toolchain, the failing build reports offset `634`; offsets can
-move as sources change.
+The checker succeeds. After moving event log reads out of the event-ingest
+module, the scoped subscriptions probe now builds, as do the plain scoped
+control, the same record type defined locally, and the import-only control.
+This removes one previously failing dependency combination.
 
-The dependency graph control narrows this further. The probe importing the
-filters, storage, commands, event ingest, and WebSocket output dependencies
-fails when it also has a scope. The same graph builds without a scope, and the
-same scoped probe builds when `event_ingest` is omitted. A variant that omits
-`event_ingest` but adds `bus.publish` to the filters, storage, commands, and
-WebSocket output graph still fails. The unsupported expression therefore does
-not require the event ingest implementation itself; it involves a broader
-interaction between scope lowering and the combined relay dependencies. The
-specific source expression remains unknown. This may be related to the
-documented pending support for worker tasks that ask the host
-([Lyren issue #9277](https://github.com/lyren-lang/lyren/issues/9277)), but the
-probes do not prove that connection. Current control probes show that a scoped
-worker calling `tcp.write` and a scoped worker calling `fs.read_to_string` each
-build on their own. A worker host request alone is therefore not sufficient to
-reproduce the relay failure; the interaction with the broader dependency graph
-remains part of the failure condition.
+The current failing controls are broader. The scope plus event-ingest graph
+fails at `unsupported expression@10016`, while the scope plus filters, storage,
+protocol, commands, bus, and WebSocket output graph fails at
+`unsupported expression@6765`. Removing `protocol` from the latter graph makes
+it build. The event-ingest graph also builds without a scope; scoped imports of
+protocol or bus alone build. A scoped worker calling `tcp.write` and one calling
+`fs.read_to_string` build on their own. These results leave an interaction
+between scope lowering and the combined dependency graph, without identifying
+the specific source expression. Lyren issue #9277 covers task behavior around
+handlers and providers in a scope and is closed with a specification change
+and cases. These probes do not establish a connection to that issue.
 
 The full relay has the same failure:
 
