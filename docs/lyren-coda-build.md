@@ -17,6 +17,7 @@ lyr build --target x64_linux --dialect full probes/coda_import_without_scope.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_without_event_ingest_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_event_ingest_graph_without_scope.lyr
+lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
 ```
 
 The first command succeeds. The second currently fails in `next_coda` with
@@ -33,10 +34,13 @@ scoped async function in the same unit.
 The dependency graph control narrows this further. The probe importing the
 filters, storage, commands, event ingest, and WebSocket output dependencies
 fails when it also has a scope. The same graph builds without a scope, and the
-same scoped probe builds when `event_ingest` is omitted. The unsupported
-expression therefore involves the `event_ingest` dependency graph and Coda's
-scope lowering; the specific source expression remains unknown. This may be
-related to the documented pending support for worker tasks that ask the host
+same scoped probe builds when `event_ingest` is omitted. A variant that omits
+`event_ingest` but adds `bus.publish` to the filters, storage, commands, and
+WebSocket output graph still fails. The unsupported expression therefore does
+not require the event ingest implementation itself; it involves a broader
+interaction between scope lowering and the combined relay dependencies. The
+specific source expression remains unknown. This may be related to the
+documented pending support for worker tasks that ask the host
 ([Lyren issue #9277](https://github.com/lyren-lang/lyren/issues/9277)), but the
 probes do not prove that connection.
 
