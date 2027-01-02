@@ -72,7 +72,7 @@ input	./src/relay/websocket_output.lyr	4922	1995236943.182728697
 input	./src/relay/http_headers.lyr	5037	3429303077.4021691315
 input	./src/relay/info.lyr	365	768204116.1937675188
 input	./src/relay/relay.lyr	31069	1541681230.3191073236
-input	./tests/crypto.lyr	6986	4084124428.2150341262
+input	./tests/crypto.lyr	7333	1567908930.981491372
 input	./tests/protocol.lyr	4275	3560553070.2093591104
 input	./tests/storage.lyr	3935	814551977.2879300969
 input	./tests/filters.lyr	6430	3544739218.1943744762
