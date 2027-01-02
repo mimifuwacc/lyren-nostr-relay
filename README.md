@@ -78,7 +78,8 @@ information with its project homepage, supported NIPs, and the enforced message
 and subscription ID limits. It responds to CORS preflight
 requests, upgrades WebSocket connections, and handles NIP-01 `EVENT`, `REQ`,
 and `CLOSE` messages. WebSocket requests require a nonempty `GET` target and one
-`Host`, `Sec-WebSocket-Version`, and `Sec-WebSocket-Key` field. The key must
+`Host`, `Sec-WebSocket-Version`, and `Sec-WebSocket-Key` field. The host
+value rejects whitespace, control characters, and path separators. The key must
 decode to the required 16-byte nonce per
 [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.2.1). Duplicate
 `Host` fields are rejected per

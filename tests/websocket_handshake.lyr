@@ -27,6 +27,12 @@ let main :=
       expect "${websocket_request_is_valid non_get_handshake}" "false"
     with it "rejects duplicate WebSocket version fields"
       expect "${websocket_request_is_valid duplicate_version_handshake}" "false"
+    with it "rejects whitespace in the Host authority"
+      expect "${websocket_request_is_valid whitespace_host_handshake}" "false"
+    with it "rejects a path in the Host authority"
+      expect "${websocket_request_is_valid path_host_handshake}" "false"
+    with it "accepts a bracketed IPv6 Host authority"
+      expect "${websocket_request_is_valid ipv6_host_handshake}" "true"
 
 let valid_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
 
@@ -49,3 +55,9 @@ let duplicate_version_handshake := "GET / HTTP/1.1\r\nHost: relay.example\r\nUpg
 let control_target_handshake := "GET /bad\u{0}target HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
 
 let non_get_handshake := "POST / HTTP/1.1\r\nHost: relay.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let whitespace_host_handshake := "GET / HTTP/1.1\r\nHost: relay .example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let path_host_handshake := "GET / HTTP/1.1\r\nHost: relay.example/path\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+let ipv6_host_handshake := "GET / HTTP/1.1\r\nHost: [::1]:8080\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"

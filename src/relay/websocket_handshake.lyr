@@ -17,7 +17,7 @@ let {pub} websocket_request_is_valid : str -> bool / alloc, fail oom, diverge :=
     header_count request "sec-websocket-key"
   ) with
     | (true, some host, 1, some upgrade, some connection, some version, 1, some key, 1) ->
-      0 < str.len (string.view host)
+      host_value_is_valid (string.view host)
         ∧ header_has_token (string.view upgrade) "websocket"
         ∧ header_has_token (string.view connection) "upgrade"
         ∧ ascii_lower_equal (string.view version) "13"
@@ -40,3 +40,18 @@ let request_target_is_valid : bytes -> u32 -> u32 -> bool :=
     | byte when byte < 33 ∨ byte > 126 -> false
     | _ -> request_target_is_valid data (at + 1) end
   | _ _ _ -> false
+
+let host_value_is_valid : str -> bool :=
+  | value -> visible_host_bytes (str.bytes value) 0
+
+let visible_host_bytes : bytes -> u32 -> bool :=
+  | data at when at = slice.len data -> 0 < at
+  | data at when at < slice.len data -> match data[at] with
+    | byte when byte < 33 ∨ byte > 126 -> false
+    | 35 -> false
+    | 47 -> false
+    | 63 -> false
+    | 64 -> false
+    | 92 -> false
+    | _ -> visible_host_bytes data (at + 1)
+  | _ _ -> false
