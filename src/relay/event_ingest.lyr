@@ -78,7 +78,7 @@ let handle_valid_event :
     | false -> match kind with
       | 5 -> match deletion_request_has_reference raw with
         | true -> persist_deletion_request outgoing publisher raw id
-        | false -> send_ok_queued outgoing id false "invalid: deletion request must include an e or a tag"
+        | false -> send_ok_queued outgoing id false "invalid: deletion request must include a valid e or a tag"
       | _ -> persist_unseen_event outgoing publisher raw id
 
 let persist_deletion_request : ref line -> line -> str -> str ->
