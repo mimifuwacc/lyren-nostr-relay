@@ -1,0 +1,3 @@
+pour_peer 5 2 = ok (bytes "\x81\x85")
+pour_peer 5 4 = ok (bytes "\x01\x02\x03\x04")
+pour_peer 5 5 = ok (bytes "igohn")

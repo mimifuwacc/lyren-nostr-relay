@@ -40,6 +40,18 @@ The relay listens on `127.0.0.1:8080`. Accepted events are appended to
 The append-only event log is read and written with Lyren's `env.std.fs` API.
 Malformed JSONL records are skipped when the log is read.
 
+## Recorded WebSocket checks
+
+These host replays exercise a short masked frame arriving in separate reads, a valid
+64-bit length header reaching its payload read, and an oversized 64-bit length returning
+Close status 1009. Run them with:
+
+```sh
+lyr exec --dialect full --host tests/replays/websocket_short_frame.run tests/replays/websocket_short_frame.lyr
+lyr exec --dialect full --host tests/replays/websocket_64bit_header.run tests/replays/websocket_64bit_header.lyr
+lyr exec --dialect full --host tests/replays/websocket_oversized_64bit_header.run tests/replays/websocket_oversized_64bit_header.lyr
+```
+
 ## Protocol support
 
 The server reads at most 8 KiB of HTTP request headers and returns `431` when

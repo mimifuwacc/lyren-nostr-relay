@@ -1,0 +1,3 @@
+pour_peer 5 2 = ok (bytes "\x81\xff")
+pour_peer 5 12 = ok (bytes "\x00\x00\x00\x00\x00\x01\x00\x00\x01\x02\x03\x04")
+pour_peer 5 65536 = ok (bytes "")
