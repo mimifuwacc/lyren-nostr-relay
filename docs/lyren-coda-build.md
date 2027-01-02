@@ -25,6 +25,18 @@ through Coda, and the failing probe reports `unsupported expression@1518`.
 The full relay still fails, now at `unsupported expression@2397`. The
 workspace's `flake.lock` was not changed by this check.
 
+The latest upstream `main` at
+`bb6cb4b20360efdd84a8604113cf76403f7c7c678c8580b9935d45b866964aa4` was
+checked on 2027-01-02 using a transient `nix develop --override-input`; the
+workspace lock remained unchanged. The no-channel control still builds
+through Coda and the import-only channel probe still fails at
+`unsupported expression@1518`. The full relay file fails at
+`unsupported expression@2397`, and the configured native package build fails
+at `unsupported effects@2203`. In that upstream source, `lower_line_pair`
+still refuses when `has_lines` is false, `clock_find` still runs only in the
+`links_asked` branch, and `fr_prescan_module` still refuses nonzero places in
+separate objects.
+
 ## Minimal reproduction
 
 Run these commands from the repository root in the Nix development shell:
