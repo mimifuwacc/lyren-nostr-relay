@@ -8,6 +8,11 @@ dependency path. The default Apple Silicon package build reports
 this note records failure classes and probe results rather than treating
 offsets as stable identifiers.
 
+The Nix development shell pins Lyren commit `09c23076803c4391a82b5491a215be90f02e3a302fa26ec06c8f63873253b0b9`.
+The previous moving branch archive changed its contents without changing the
+locked hash, which made `nix develop` fail with a hash mismatch. The fixed
+archive URL and lock hash restore reproducible toolchain setup.
+
 ## Minimal reproduction
 
 Run these commands from the repository root in the Nix development shell:
@@ -62,10 +67,11 @@ worker calling `tcp.write` and one calling `fs.read_to_string` build on their
 own. This is a compact reproduction of an interaction between an imported
 effectful graph and scoped async code, but it does not identify the unsupported
 source expression. Lyren issue [#9277](https://github.com/lyren-lang/lyren/issues/9277)
-now records the Coda worker limitation for tasks that log or make host requests
-as pending coverage. The relay reproduction combines scoped async work with
-network and filesystem operations in its dependency graph, so that limitation
-is relevant evidence, but the probe does not prove it is the exact cause.
+was closed as completed on 2027-01-01, and the pinned Lyren snapshot now says
+that tasks under a handler around a scope stay on the handler's worker. The
+relay still fails against that snapshot, so this related concurrency behavior
+does not establish the cause of the unsupported expression. No issue has been
+filed from this relay workspace.
 Inlining the event-ingest definitions into the same source unit as the scoped
 constant also fails with `unsupported expression`, so changing only the module
 boundary does not avoid the failure. Scoped probes that import protocol, storage,
@@ -91,8 +97,7 @@ the exact unsupported node or prove a general Coda limitation.
 
 Simple controls for a one-child scope, a TCP write task, and a mutable vector
 that remains live across an await build independently. The failure therefore
-needs more than any one of those constructs by itself. No upstream Lyren issue
-has been filed from this workspace.
+needs more than any one of those constructs by itself.
 
 The relay's WebSocket opening-handshake validator now checks the `Host` value
 with Lyren's standard URL parser. Its focused suite covers malformed whitespace,

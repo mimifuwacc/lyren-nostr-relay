@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     lyren-src = {
-      url = "https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz";
+      url = "https://github.com/lyren-lang/lyren/archive/09c23076803c4391a82b5491a215be90f02e3a302fa26ec06c8f63873253b0b9.tar.gz";
       flake = false;
     };
   };
