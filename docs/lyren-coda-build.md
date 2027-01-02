@@ -46,7 +46,10 @@ effectful graph and scoped async code, but it does not identify the unsupported
 source expression or establish a connection to Lyren issue #9277. Inlining the
 event-ingest definitions into the same source unit as the scoped constant also
 fails with `unsupported expression`, so changing only the module boundary does
-not avoid the failure.
+not avoid the failure. Scoped probes that import protocol, storage, filters,
+commands, bus, WebSocket output, subscriptions, deletion, or the event log
+individually all build; the failure appears when the event-ingest module's
+combined dependency graph is present.
 
 The full relay has the same failure:
 
