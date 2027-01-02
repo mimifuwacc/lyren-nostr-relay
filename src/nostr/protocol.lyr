@@ -55,10 +55,10 @@ let {pub} checked_event :
     read_event value source
   )
 
-let {pub} event_is_valid : provider -> str -> bool / alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | room source -> match with (alloc room) (checked_event source) with
-    | some _ -> true
-    | none -> false
+let {pub} event_is_valid : provider -> str -> bool / alloc, state, fail oom, fail bounds, fail zero_divisor, diverge :=
+  | room source -> match with (alloc room) (with (attempt problem) (checked_event source)) with
+    | ok (some _) -> true
+    | _ -> false
 
 let read_event :
   ref json -> str ->
