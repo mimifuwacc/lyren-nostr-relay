@@ -27,10 +27,28 @@ lyr build --target x64_linux --dialect full probes/coda_scope_with_bus_graph.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_bus_without_protocol.lyr
 ```
 
-The checker succeeds. After moving event log reads out of the event-ingest
-module, the scoped subscriptions probe now builds, as do the plain scoped
-control, the same record type defined locally, and the import-only control.
-This removes one previously failing dependency combination.
+On the current pinned toolchain, these eleven probes produce eight successful
+builds and three failures:
+
+| Result | Probe |
+| --- | --- |
+| Pass | `coda_event_ingest_graph_without_scope.lyr` |
+| Pass | `coda_event_ingest_only.lyr` |
+| Pass | `coda_import_without_scope.lyr` |
+| Pass | `coda_scope_bus_without_protocol.lyr` |
+| Fail | `coda_scope_event_ingest_only.lyr` |
+| Fail | `coda_scope_with_bus_graph.lyr` |
+| Fail | `coda_scope_with_event_ingest_graph.lyr` |
+| Pass | `coda_scope_with_local_subscription_type.lyr` |
+| Pass | `coda_scope_with_subscriptions.lyr` |
+| Pass | `coda_scope_without_event_ingest_graph.lyr` |
+| Pass | `coda_scope_without_subscriptions.lyr` |
+
+All three failures report `unsupported expression`; their numeric offsets vary.
+After moving event log reads out of the event-ingest module, the scoped
+subscriptions probe now builds, as do the plain scoped control, the same record
+type defined locally, and the import-only control. This removes one previously
+failing dependency combination.
 
 The smallest current failing control is
 `probes/coda_scope_event_ingest_only.lyr`: it imports
