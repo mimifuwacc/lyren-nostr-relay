@@ -480,7 +480,9 @@ let handle_request :
     | none -> send_notice peer "malformed REQ command"
     | some (subscription, filters) -> match subscription_id_is_valid (string.view subscription) with
       | false -> send_closed peer subscription "invalid: subscription id must be 1 to 64 characters"
-      | true -> match filters_are_valid (string.view filters) with
+      | true -> (
+        remove_subscription subscriptions (string.view subscription);
+        match filters_are_valid (string.view filters) with
         | false -> send_closed peer subscription "invalid: unsupported or malformed REQ filters"
         | true -> (
           remember_subscription subscriptions (string.view subscription) (string.view filters);
@@ -497,6 +499,7 @@ let handle_request :
               | ok _  -> complete_request peer subscription
           )
         )
+      )
 
 let complete_request : ref tcp.stream -> string ->
     result () io_error / async, net, alloc, diverge :=
