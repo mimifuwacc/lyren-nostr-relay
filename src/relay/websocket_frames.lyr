@@ -56,7 +56,9 @@ let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
 
 let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
-  | peer frame when 14 ≤ vec.len frame ∧ frame[2] = 0 ∧ frame[3] = 0 ∧ frame[4] = 0 ∧ frame[5] = 0 -> (
+  | peer frame when 14 ≤ vec.len frame ∧ frame[2] & 128 > 0 -> protocol_close "03ea"
+  | peer frame when 14 ≤ vec.len frame ∧ (frame[2] > 0 ∨ frame[3] > 0 ∨ frame[4] > 0 ∨ frame[5] > 0) -> protocol_close "03f1"
+  | peer frame when 14 ≤ vec.len frame -> (
     let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
     match length with
       | _ when 65536 ≤ length ∧ websocket_frame_payload_is_valid length -> continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) (frame[0] & 128 > 0) frame[10] frame[11] frame[12] frame[13]
