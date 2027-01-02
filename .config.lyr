@@ -34,7 +34,7 @@ let event_log := lib (name := "event_log", source := "src/relay/event_log.lyr")
 
 let event_ingest := lib (name := "event_ingest", source := "src/relay/event_ingest.lyr", deps := [protocol, storage, deletion, bus, event_log])
 
-let subscriptions := lib (name := "subscriptions", source := "src/relay/subscriptions.lyr", deps := [filters, storage, commands, event_log, websocket_output])
+let subscriptions := lib (name := "subscriptions", source := "src/relay/subscriptions.lyr", deps := [filters, storage, deletion, commands, event_log, websocket_output])
 
 let websocket_connection := lib (name := "websocket_connection", source := "src/relay/websocket_connection.lyr", deps := [commands, bus, event_ingest, subscriptions, websocket_payload, websocket_frames, websocket_output])
 

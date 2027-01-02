@@ -1,7 +1,7 @@
 // NIP-09 deletion requests only affect matching events by their author.
-let env.package.src.nostr.deletion.(deletion_request_matches_event, event_deleted_by_any_request, events_after_deletion)
-let env.core.(bool.(bool, decide_bool, false, true), effect.(diverge, fail), failure.(oom), mem.(alloc), text.(str, string))
-let env.std.(encoding.json.(problem), testing.(expect, it, suite))
+let env.package.src.nostr.deletion.(deletion_request_has_reference, deletion_request_matches_event, event_deleted_by_any_request, visible_events_for_initial)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(diverge, fail), failure.(oom, zero_divisor), mem.(alloc), text.(str, string))
+let env.std.(encoding.json.(problem), list.(cons, nil), testing.(expect, it, suite))
 
 let main :=
   | () -> with suite
@@ -19,8 +19,10 @@ let main :=
       expect "${newer_addressable_target_result ()}" "true"
     with it "keeps an event from being reintroduced after a stored deletion"
       expect "${stored_tombstone_result ()}" "true"
-    with it "rewrites the log without deleting another author's event"
-      expect "${rewrite_result ()}" "true"
+    with it "hides deleted events from initial queries while keeping other authors"
+      expect "${visible_events_result ()}" "true"
+    with it "requires a deletion reference tag"
+      expect "${deletion_reference_result ()}" "true"
 
 let event_id_target_result : () -> bool / alloc, diverge, fail oom, fail problem :=
   | () -> deletion_request_matches_event
@@ -66,12 +68,25 @@ let stored_tombstone_result : () -> bool / alloc, diverge, fail oom, fail proble
     "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}\n"
     "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":1,\"tags\":[]}"
 
-let rewrite_result : () -> bool / alloc, diverge, fail oom, fail problem :=
+let visible_events_result : () -> bool / alloc, diverge, fail oom, fail problem, fail zero_divisor :=
   | () -> (
+    let target := "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":1,\"tags\":[]}";
     let other := "{\"id\":\"event-2\",\"pubkey\":\"bob\",\"created_at\":2,\"kind\":1,\"tags\":[]}";
     let deletion := "{\"id\":\"del\",\"pubkey\":\"alice\",\"created_at\":10,\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}";
-    let source := "{\"id\":\"event-1\",\"pubkey\":\"alice\",\"created_at\":1,\"kind\":1,\"tags\":[]}\n${other}\n";
-    let rewritten := events_after_deletion (string.view source) deletion;
-    let expected := "${other}\n${deletion}\n";
-    decide_bool (string.view rewritten = string.view expected)
+    let source := "${target}\n${other}\n${deletion}\n";
+    match visible_events_for_initial (string.view source) with
+      | cons (first, cons (second, nil)) -> decide_bool (
+        string.view first = other ∧ string.view second = deletion
+      )
+      | _ -> false
   )
+
+let deletion_reference_result : () -> bool / alloc, fail oom, fail problem :=
+  | () -> match (
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"e\",\"\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"e\",\"event-1\"]]}",
+    deletion_request_has_reference "{\"kind\":5,\"tags\":[[\"a\",\"0:alice:\"]]}"
+  ) with
+    | (false, false, true, true) -> true
+    | _ -> false

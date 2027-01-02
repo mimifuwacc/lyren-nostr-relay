@@ -1,6 +1,7 @@
 // Per-connection NIP-01 subscriptions and historical/live event delivery.
 let env.package.src.nostr.filters.(filter_state, filters_are_valid, initial_filter_states, raw_event_matches_any_filter, select_event_for_initial)
 let env.package.src.nostr.storage.(event_lines_for_initial)
+let env.package.src.nostr.deletion.(visible_events_for_initial)
 let env.package.src.relay.commands.(close_parts, command_name, request_parts, subscription_id_is_valid)
 let env.package.src.relay.event_log.(load_events)
 let env.package.src.relay.websocket_output.(send_eose, send_notice, send_text, write_event_header)
@@ -61,7 +62,7 @@ let handle_request :
           )
           | ok data -> (
             let filter_text := string.view filters;
-            let found := event_lines_for_initial data;
+            let found := visible_events_for_initial (string.view data);
             match send_subscription_events peer subscription (initial_filter_states filter_text) found with
               | err e -> err e
               | ok _  -> complete_request peer subscription

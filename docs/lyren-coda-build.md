@@ -1,9 +1,11 @@
 # Lyren Coda build investigation
 
-The relay source passes the focused Lyren checks and declared test suites, but
-its x64 Linux Coda build currently fails with `unsupported expression`. The
-failure is in the WebSocket session path. The generated expression has not yet
-been mapped back to a particular source expression.
+The declared test suites pass, but the integrated relay source check reaches
+the standard library's `std/num/shortest.lyr` and stops with N20 before checking
+the full dependency graph. The x64 Linux Coda build currently fails with
+`unsupported expression@108490`. The failure is in the WebSocket session path.
+The generated expression has not yet been mapped back to a particular source
+expression. The default package build reports `unsupported effects@20216`.
 
 ## Minimal reproduction
 

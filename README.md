@@ -39,13 +39,14 @@ lyr run --bin relay
 lyr test //package:crypto_vectors
 ```
 
-The relay listens on `127.0.0.1:8080`. Accepted regular events are appended to
-`.data/relay-events.jsonl` in the working directory. A deletion request rewrites
-the log through a temporary file and rename so deleted events and the request
-are stored together.
+The relay listens on `127.0.0.1:8080`. Accepted events are appended to
+`.data/relay-events.jsonl` in the working directory. Deletion requests remain
+in this log as tombstones; matching events are hidden from initial queries and
+cannot be reintroduced later. The log retains the original event bytes, so
+deletion requests stop serving events rather than erasing them from disk.
 
-The event log is read and written with Lyren's `env.std.fs` API. Malformed
-JSONL records are skipped when the log is read.
+The event log is append-only and uses Lyren's `env.std.fs` API. Malformed JSONL
+records are skipped when the log is read.
 
 ## Recorded WebSocket checks
 
@@ -80,11 +81,11 @@ before sending `OK`. Duplicate persistent events are acknowledged without
 being appended again. Rejected events with a readable event ID receive an
 `OK` response with `false` and a rejection reason.
 
-Kind 5 deletion requests are stored and published. They remove referenced
-events from the log only when the event author matches the request author.
-Addressable and replaceable `a` references apply through the deletion request's
-timestamp, and stored deletion requests prevent matching events from being
-reintroduced later.
+Kind 5 deletion requests must contain an `e` or `a` reference, and are stored
+and published. The relay stops serving referenced events only when the event
+author matches the request author. Addressable and replaceable `a` references
+apply through the deletion request's timestamp, and stored deletion requests
+prevent matching events from being reintroduced later.
 
 `REQ` accepts one or more filter objects. It supports `ids`, `authors`,
 `kinds`, `since`, `until`, every single-letter tag filter (`#a` through `#z`
@@ -113,13 +114,13 @@ The HTTP reader splits the request at the first `\r\n\r\n` boundary. Bytes it
 read beyond that boundary are retained as the start of the WebSocket frame
 stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 
-All ten declared suites pass (127 cases). Individual relay and WebSocket source
-units pass `lyr check`, but the project-wide `lyr check` currently stops at the
-standard filesystem library's 65,520-node syntax-tree limit. The native Apple
-Silicon Coda target does not support network sockets yet, so its
-`unsupported effects` result is an expected target limitation. A minimal TCP
-listener builds for x64 Linux. The relay fails there with `unsupported expression`.
-The paired [Coda build probes](docs/lyren-coda-build.md) narrow this to an
+All ten declared suites pass (128 cases). The integrated relay source check
+stops in the bundled `std/num/shortest.lyr` with N20, before checking the whole
+dependency graph. The project-wide `lyr check` stops at the same parser limit.
+The native Apple Silicon Coda target reports `unsupported effects@20216`; a
+minimal TCP listener builds for x64 Linux, but the relay build there reports
+`unsupported expression@108490`. The paired
+[Coda build probes](docs/lyren-coda-build.md) narrow that failure to an
 interaction between the subscriptions module and scoped async code, but the
 rejected generated expression is not yet known. The full runtime behavior has
 not yet been verified against a generated relay binary.

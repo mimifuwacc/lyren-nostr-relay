@@ -1,6 +1,6 @@
 // NIP-09 deletion request matching for stored Nostr events.
-let env.package.src.nostr.storage.(event_is_replaceable, events_from_jsonl, stored_event)
-let env.core.(bool.(bool, decide_bool, false, true), effect.(attempt, diverge, fail), failure.(oom), mem.(alloc, ref), num.(i64), option.(none, option, some), result.(err, ok), text.(str, string))
+let env.package.src.nostr.storage.(event_is_replaceable, event_lines_for_initial, events_from_jsonl, stored_event)
+let env.core.(bool.(bool, decide_bool, false, true), effect.(attempt, diverge, fail), failure.(oom, zero_divisor), mem.(alloc, ref), num.(i64), option.(none, option, some), result.(err, ok), text.(str, string))
 let env.std.(encoding.json, encoding.json.(json, member, parse, problem), list.(cons, list, nil))
 
 let {pub} deletion_request_matches_event : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
@@ -10,6 +10,21 @@ let {pub} deletion_request_matches_event : str -> str -> bool / alloc, diverge, 
   ) with
     | (some deletion, some event) -> deletion_targets_event request deletion event
     | _ -> false
+
+let {pub} deletion_request_has_reference : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> match with (attempt problem) (json.parse raw) with
+    | err _ -> false
+    | ok event -> match json.member "tags" event with
+      | some (json.items tags) -> has_deletion_reference tags
+      | _ -> false
+
+let has_deletion_reference : ref (list json) -> bool :=
+  | (cons (json.items (cons (json.text "e", cons (json.text value, _))), _))
+      when 0 < str.len (string.view value) -> true
+  | (cons (json.items (cons (json.text "a", cons (json.text value, _))), _))
+      when 0 < str.len (string.view value) -> true
+  | (cons (_, later)) -> has_deletion_reference later
+  | _ -> false
 
 let {pub} event_deleted_by_any_request : str -> str -> bool / alloc, diverge, fail oom, fail problem :=
   | stored candidate -> event_deleted_by_requests (events_from_jsonl (string.copy stored)) candidate
@@ -22,19 +37,15 @@ let event_deleted_by_requests : list stored_event -> str -> bool / alloc, diverg
   | (cons (_, later)) candidate -> event_deleted_by_requests later candidate
   | _ _ -> false
 
-let {pub} events_after_deletion : str -> str -> string / alloc, diverge, fail oom, fail problem :=
-  | stored deletion -> (
-    let events := events_from_jsonl (string.copy stored);
-    let retained := retained_after_deletion events deletion;
-    "${retained}${deletion}\n"
-  )
+let {pub} visible_events_for_initial : str -> list string / alloc, diverge, fail oom, fail problem, fail zero_divisor :=
+  | stored -> retain_visible_events stored (event_lines_for_initial (string.copy stored))
 
-let retained_after_deletion : list stored_event -> str -> string / alloc, diverge, fail oom, fail problem :=
-  | (cons (event, later)) deletion -> match
-      deletion_request_matches_event deletion (string.view event.raw) with
-    | true -> retained_after_deletion later deletion
-    | false -> "${event.raw}\n${retained_after_deletion later deletion}"
-  | _ _ -> ""
+let retain_visible_events : str -> list string -> list string / alloc, diverge, fail oom, fail problem :=
+  | stored (cons (event, later)) -> match
+      event_deleted_by_any_request stored (string.view event) with
+    | true -> retain_visible_events stored later
+    | false -> cons (event, retain_visible_events stored later)
+  | _ nil -> nil
 
 let one_event : list stored_event -> option stored_event :=
   | cons (event, _) -> some event
