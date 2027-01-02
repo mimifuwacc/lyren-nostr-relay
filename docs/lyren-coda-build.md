@@ -78,3 +78,15 @@ It reports `N22 The parser reads at most 81,920 tokens`, pointing into the
 `env.core` imports in `src/relay/relay.lyr`. This is separate from the Linux
 Coda generation failure above. Neither path has yet produced a relay binary
 that can be exercised over a real WebSocket connection.
+
+The explicit native execution path also stops in separate compilation before
+opening the listener:
+
+```sh
+lyr exec --dialect full --native src/relay/relay.lyr
+```
+
+It reports `unsupported effects@20216`. A request to `127.0.0.1:8080` after the
+command exits cannot connect. This is consistent with the documented native
+target limitation for network sockets and does not replace verification with a
+Linux relay binary.
