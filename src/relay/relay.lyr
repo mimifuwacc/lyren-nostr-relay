@@ -268,9 +268,9 @@ let websocket_reader : line -> ref tcp.stream -> line -> provider -> mut (vec u8
       | 9 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
       | 10 -> read_control_message publisher peer outgoing room frame fragment_opcode fragments message
       | 1 when fragment_opcode = 0 -> read_data_message publisher peer outgoing room frame 1 fragments message
-      | 2 when fragment_opcode = 0 -> ok false
+      | 2 when fragment_opcode = 0 -> queue_close outgoing "03eb"
       | 0 when fragment_opcode > 0 -> read_continuation_message publisher peer outgoing room frame fragment_opcode fragments message
-      | _ -> ok false
+      | _ -> queue_close outgoing "03ea"
 
 let read_control_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
     result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
@@ -285,7 +285,7 @@ let read_control_message : line -> ref tcp.stream -> line -> provider -> mut (ve
 let read_data_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
     result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
-    | false -> ok false
+    | false -> queue_close outgoing "03f1"
     | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
     | true -> (
       let _ := vec.truncate 0 frame;
@@ -295,7 +295,7 @@ let read_data_message : line -> ref tcp.stream -> line -> provider -> mut (vec u
 let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> u8 -> mut (vec u8) -> websocket_message ->
     result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame fragment_opcode fragments message -> match append_fragment_payload (string.view message.payload) fragments with
-    | false -> ok false
+    | false -> queue_close outgoing "03f1"
     | true when message.fin -> finish_text_message publisher peer outgoing room frame fragments
     | true -> (
       let _ := vec.truncate 0 frame;
@@ -305,7 +305,7 @@ let read_continuation_message : line -> ref tcp.stream -> line -> provider -> mu
 let finish_text_message : line -> ref tcp.stream -> line -> provider -> mut (vec u8) -> mut (vec u8) ->
     result bool io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
   | publisher peer outgoing room frame fragments -> match str.from_utf8 (vec.view fragments) with
-    | err _ -> ok false
+    | err _ -> queue_close outgoing "03ef"
     | ok text -> match process_websocket_message publisher outgoing room (websocket_message (opcode := 1, fin := true, payload := string.copy text)) with
       | err cause -> err cause
       | ok (websocket_action (continue_reading := true, graceful_close := _)) -> (
@@ -332,6 +332,11 @@ let process_websocket_message : line -> ref line -> provider -> websocket_messag
 
 let queue_text : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
   | outgoing text -> send outgoing (string.view "T${text}")
+
+let queue_close : ref line -> str -> result bool io_error / async, net, alloc, fail oom, diverge :=
+  | outgoing payload -> match queue_text outgoing (string.view "X${payload}") with
+    | err cause -> err cause
+    | ok _ -> ok true
 
 let queue_notice : ref line -> str -> result () io_error / async, net, alloc, fail oom, diverge :=
   | outgoing text -> queue_text outgoing (string.view "[\"NOTICE\",\"${text}\"]")
@@ -381,7 +386,13 @@ let write_queued_message : ref tcp.stream -> provider -> mut (vec subscription) 
             let control_room := arena 256;
             let control := mut (vec.empty_in control_room ());
             match decode_close_payload payload control with
-              | false -> ok false
+              | false -> (
+                match decode_control_payload "03ea" control with
+                  | false -> ok false
+                  | true -> match send_control peer 136 (vec.view control) with
+                    | err cause -> err cause
+                    | ok _ -> ok false
+              )
               | true -> match send_control peer 136 (vec.view control) with
                 | err cause -> err cause
                 | ok _ -> ok false

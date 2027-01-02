@@ -3,7 +3,7 @@ let env.package.src.relay.websocket_payload.(encode_control_payload)
 let env.core.(
   array.(vec),
   arith.(mod),
-  bool.(bool, decide_bool, false),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(bounds, oom, zero_divisor),
   mem.(alloc, mut, ref),
@@ -36,12 +36,12 @@ let {pub} read_websocket_frame : ref tcp.stream -> mut (vec u8) ->
 
 let process_websocket_frame : ref tcp.stream -> mut (vec u8) ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> ok none
+  | peer frame when 2 ≤ vec.len frame ∧ frame[1] & 128 = 0 -> protocol_close "03ea"
   | peer frame when 2 ≤ vec.len frame -> match frame[1] & 127 with
     | 126 -> process_websocket_16 peer frame
     | 127 -> process_websocket_64 peer frame
     | length -> process_websocket_short peer frame length
-  | _ _ -> ok none
+  | _ _ -> protocol_close "03ea"
 
 let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail bounds, fail problem, fail zero_divisor, diverge :=
@@ -49,7 +49,7 @@ let process_websocket_16 : ref tcp.stream -> mut (vec u8) ->
     | _ when 8 ≤ vec.len frame -> (
       let length := u32 frame[2] << 8 | u32 frame[3];
       match length with
-        | _ when length < 126 -> ok none
+        | _ when length < 126 -> protocol_close "03ea"
         | _ -> continue_websocket_command peer frame (8 + length) 8 (frame[0] & 15) (frame[0] & 128 > 0) frame[4] frame[5] frame[6] frame[7]
     )
     | _ -> ok none
@@ -60,15 +60,17 @@ let process_websocket_64 : ref tcp.stream -> mut (vec u8) ->
     let length := u32 frame[6] << 24 | u32 frame[7] << 16 | u32 frame[8] << 8 | u32 frame[9];
     match length with
       | _ when 65536 ≤ length ∧ websocket_frame_payload_is_valid length -> continue_websocket_command peer frame (14 + length) 14 (frame[0] & 15) (frame[0] & 128 > 0) frame[10] frame[11] frame[12] frame[13]
-      | _ -> ok none
+      | _ when 131072 < length -> protocol_close "03f1"
+      | _ -> protocol_close "03ea"
   )
-  | _ _ -> ok none
+  | _ _ -> protocol_close "03ea"
 
 let process_websocket_short : ref tcp.stream -> mut (vec u8) -> u8 ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame length when 6 ≤ vec.len frame ->
-    continue_websocket_command peer frame (6 + u32 length) 6 (frame[0] & 15) (frame[0] & 128 > 0) frame[2] frame[3] frame[4] frame[5]
-  | _ _ _ -> ok none
+  | peer frame length -> match receive_at_least peer frame 6 with
+    | _ when 6 ≤ vec.len frame ->
+      continue_websocket_command peer frame (6 + u32 length) 6 (frame[0] & 15) (frame[0] & 128 > 0) frame[2] frame[3] frame[4] frame[5]
+    | _ -> protocol_close "03ea"
 
 let continue_websocket_command : ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
     result (option websocket_message) io_error / async, net, fs.read, fs.write, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
@@ -83,22 +85,25 @@ let receive_at_least :
     | ok 0  -> 0
     | ok _  -> receive_at_least peer frame total
 
+let protocol_close : str -> result (option websocket_message) io_error / alloc, fail oom :=
+  | payload -> ok (some (websocket_message (opcode := 8, fin := true, payload := string.copy payload)))
+
 let receive_command :
   ref tcp.stream -> mut (vec u8) -> u32 -> u32 -> u8 -> bool -> u8 -> u8 -> u8 -> u8 ->
     result (option websocket_message) io_error / async, net, alloc, state, fail oom, fail problem, fail bounds, fail zero_divisor, diverge :=
-  | peer frame total start opcode fin k0 k1 k2 k3 when total > 131086 -> ok none
+  | peer frame total start opcode fin k0 k1 k2 k3 when total > 131086 -> protocol_close "03f1"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> ok none
+      when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when 1 ≤ vec.len frame ∧ frame[0] & 128 = 0 -> ok none
+      when 1 ≤ vec.len frame ∧ frame[0] & 128 = 0 -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode > 10 ∨ (2 < opcode ∧ opcode < 8) -> ok none
+      when opcode > 10 ∨ (2 < opcode ∧ opcode < 8) -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode ≥ 8 ∧ fin = false -> ok none
+      when opcode ≥ 8 ∧ fin = false -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode ≥ 8 ∧ total - start > 125 -> ok none
+      when opcode ≥ 8 ∧ total - start > 125 -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when opcode = 8 ∧ total - start = 1 -> ok none
+      when opcode = 8 ∧ total - start = 1 -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3 -> match reserve total frame with
     | err _ -> ok none
     | ok _  -> match receive_at_least peer frame total with
