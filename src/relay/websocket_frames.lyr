@@ -98,8 +98,6 @@ let receive_command :
   | peer frame total start opcode fin k0 k1 k2 k3
       when 1 ≤ vec.len frame ∧ frame[0] & 112 > 0 -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
-      when 1 ≤ vec.len frame ∧ frame[0] & 128 = 0 -> protocol_close "03ea"
-  | peer frame total start opcode fin k0 k1 k2 k3
       when opcode > 10 ∨ (2 < opcode ∧ opcode < 8) -> protocol_close "03ea"
   | peer frame total start opcode fin k0 k1 k2 k3
       when opcode ≥ 8 ∧ fin = false -> protocol_close "03ea"
