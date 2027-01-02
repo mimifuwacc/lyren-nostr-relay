@@ -127,15 +127,15 @@ The HTTP reader splits the request at the first `\r\n\r\n` boundary. Bytes it
 read beyond that boundary are retained as the start of the WebSocket frame
 stream, so an initial binary frame cannot be mistaken for HTTP text or lost.
 
-All ten declared suites pass (133 cases), and the project-wide `lyr check`
+All eleven declared suites pass (152 cases), and the project-wide `lyr check`
 completes without warnings using the pinned Lyren snapshot. The native Apple
 Silicon Coda target reports `unsupported effects`. A minimal TCP listener builds
 for x64 Linux, but the full relay build there reports `unsupported expression`.
-The paired [Coda build probes](docs/lyren-coda-build.md) narrow that failure to
-the event-ingest dependency graph combined with scoped async code. The
-interpreter still stops at the standard library's 81,920-token parser limit.
-The full runtime behavior has not yet been verified against a generated relay
-binary.
+The [Coda build probes](docs/lyren-coda-build.md) show that twelve dependency
+controls build, while two probes that call event ingestion fail with the same
+diagnostic, both with and without a scoped worker. The interpreter still stops
+at the standard library's 81,920-token parser limit. The full runtime behavior
+has not yet been verified against a generated relay binary.
 
 ## Cryptographic assurance
 
