@@ -1,0 +1,5 @@
+// Control probe: importing the subscriptions module without a scoped task.
+let env.package.src.relay.subscriptions.(subscription)
+let env.core.num.(u32)
+
+let main : () -> u32 := | () -> 7

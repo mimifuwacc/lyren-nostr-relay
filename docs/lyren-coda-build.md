@@ -13,6 +13,7 @@ Run these commands from the repository root in the Nix development shell:
 lyr check probes/coda_scope_with_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_with_subscriptions.lyr
 lyr build --target x64_linux --dialect full probes/coda_scope_without_subscriptions.lyr
+lyr build --target x64_linux --dialect full probes/coda_import_without_scope.lyr
 ```
 
 The first command succeeds. The second currently fails in `next_coda` with
@@ -22,6 +23,9 @@ does not use it; the function body only creates a scope and returns a number.
 This points to an interaction between that imported module and scoped async
 code in Coda generation. It does not yet establish whether the unsupported
 expression is in the relay module, its generated dependency, or Coda itself.
+The import-only control also builds successfully. Together, the probes narrow
+the failure to the combination of the subscriptions dependency graph and a
+scoped async function in the same unit.
 
 The full relay has the same failure:
 
