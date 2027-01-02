@@ -13,7 +13,8 @@ A Nostr relay implemented in Lyren.
 - `src/relay/websocket_output.lyr` writes HTTP responses and WebSocket frames.
 - `src/nostr/` contains pure NIP-01 event parsing, filtering, and storage logic.
 - `src/crypto/` contains pure Lyren SHA-1, SHA-256, and BIP-340 verification.
-- `tests/crypto.lyr` checks digest known answers and selected official BIP-340 vectors.
+- `tests/crypto.lyr` checks digest known answers and all official BIP-340
+  verification vectors (0–14).
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
 - `tests/protocol.lyr` checks signed event verification, malformed event rejection, and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
@@ -88,9 +89,10 @@ not yet been verified against a generated relay binary.
 
 ## Cryptographic assurance
 
-SHA-1 and SHA-256 have known-answer checks. BIP-340 is checked against selected
-official positive and negative vectors. These checks catch known implementation
-errors; they are not an independent cryptographic audit or a proof of constant-
-time behavior. Signature verification uses public inputs only. Resource use
-and the affine big-integer implementation still need review before exposing the
-relay to untrusted traffic at scale.
+SHA-1 and SHA-256 have known-answer checks. BIP-340 is checked against the
+[complete official verification vector set (0–14)](https://github.com/bitcoin/bips/blob/master/bip-0340/test-vectors.csv), including invalid public keys, malformed signatures, and infinity edge cases.
+These checks catch known implementation errors; they are not an independent
+cryptographic audit or a proof of constant-time behavior. Signature
+verification uses public inputs only. Resource use and the affine big-integer
+implementation still need review before exposing the relay to untrusted
+traffic at scale.
