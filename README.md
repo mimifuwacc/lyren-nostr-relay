@@ -16,7 +16,7 @@ A Nostr relay implemented in Lyren.
 - `tests/crypto.lyr` checks digest known answers and all official BIP-340
   verification vectors (0–14).
 - `tests/commands.lyr` checks NIP-01 command parsing, including legal whitespace.
-- `tests/protocol.lyr` checks signed event verification, malformed event rejection, and RFC 6455 client keys.
+- `tests/protocol.lyr` checks signed event verification with UTF-8 and escaped content, malformed event rejection, and RFC 6455 client keys.
 - `tests/websocket_payload.lyr` checks binary-safe control payload round trips and malformed input.
 - `tests/http_headers.lyr` checks bounded HTTP header reads.
 - `tests/websocket_frames.lyr` checks the advertised WebSocket payload limit.
@@ -94,7 +94,7 @@ serializes command replies, control frames, and live events. Fragmented text
 messages are assembled before UTF-8 validation, and Ping frames may be handled
 between fragments. Non-IPv4 listener configuration remains incomplete.
 
-All nine declared suites pass (101 cases). Individual relay and WebSocket source
+All nine declared suites pass (103 cases). Individual relay and WebSocket source
 units pass `lyr check`, but the project-wide `lyr check` currently stops at the
 standard JSON library's 81,920-token parser limit. The current Lyren Coda backend
 does not generate the full relay binary: the native Apple Silicon target reports
