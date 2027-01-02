@@ -20,6 +20,8 @@ let main :=
       expect "${event_id_is_rejected "{\"id\":\"x\",\"extra\":true}"}" "true"
     with it "reads kinds only from top-level JSON members"
       expect "${top_level_kind_is_selected "{\"extension\":{\"kind\":2},\"kind\":1}"}" "true"
+    with it "decodes escaped kind field names"
+      expect "${escaped_kind_is_read "{\"k\\u0069nd\":1}"}" "true"
     with it "reads negative Unix timestamps from top-level event fields"
       expect "${negative_timestamp_is_read "{\"created_at\":-1,\"extension\":{\"created_at\":50}}"}" "true"
     with it "accepts the RFC 6455 example client key"
@@ -51,12 +53,17 @@ let escaped_id_is_normalized : str -> bool / alloc, fail oom, fail problem :=
     | some id -> decide_bool (string.view id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     | none -> false
 
-let top_level_kind_is_selected : str -> bool :=
+let top_level_kind_is_selected : str -> bool / alloc, fail oom, fail problem :=
   | raw -> match event_kind raw with
     | some 1 -> true
     | _ -> false
 
-let negative_timestamp_is_read : str -> bool :=
+let escaped_kind_is_read : str -> bool / alloc, fail oom, fail problem :=
+  | raw -> match event_kind raw with
+    | some 1 -> true
+    | _ -> false
+
+let negative_timestamp_is_read : str -> bool / alloc, fail oom, fail problem :=
   | raw -> match event_integer_field "created_at" raw with
     | some value -> decide_bool (value = -1)
     | _ -> false

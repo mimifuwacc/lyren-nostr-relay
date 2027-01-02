@@ -218,13 +218,15 @@ let {pub} event_id : str -> option string / alloc, fail oom, fail problem :=
       | _ -> none
   )
 
-let {pub} event_kind : str -> option i64 :=
+let {pub} event_kind : str -> option i64 / alloc, fail oom, fail problem :=
   | raw -> event_integer_field "kind" raw
 
-let {pub} event_integer_field : str -> str -> option i64 :=
-  | name raw -> match find_top_level_member (str.bytes raw) (str.bytes name) 0 0 (slice.len (str.bytes raw)) with
-    | some at -> event_number (str.bytes raw) at (slice.len (str.bytes raw) - at)
-    | none -> none
+let {pub} event_integer_field : str -> str -> option i64 / alloc, fail oom, fail problem :=
+  | name raw -> match with (attempt problem) (json.parse raw) with
+    | err _ -> none
+    | ok event -> match json.member name event with
+      | some (json.whole value) -> some value
+      | _ -> none
 
 let {pub} event_pubkey : str -> option bytes :=
   | raw -> event_string_field "pubkey" raw
