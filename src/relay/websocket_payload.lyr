@@ -11,7 +11,7 @@ let {pub} decode_control_payload : str -> mut (vec u8) -> bool / alloc, state, f
     | _ -> false
 
 // A WebSocket close frame may have no code, or a legal code followed by UTF-8 reason text.
-let {pub} websocket_close_payload_is_valid : bytes -> bool / alloc, fail oom :=
+let {pub} websocket_close_payload_is_valid : bytes -> bool :=
   | payload when slice.len payload = 0 -> true
   | payload when slice.len payload = 1 -> false
   | payload -> (
